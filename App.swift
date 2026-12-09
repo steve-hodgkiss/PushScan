@@ -250,9 +250,11 @@ struct PageHeader<Accessory: View>: View {
                     SummaryChips(items: chips, tint: tint).padding(.top, 3)
                 }
             }
-            .layoutPriority(1)
-            Spacer(minLength: 12)
+            // Takes all the room up to the button, so the labels row knows how much space it has.
+            .frame(maxWidth: .infinity, alignment: .leading)
             accessory
+                .fixedSize()         // never squeezed by the text beside it
+                .padding(.leading, 12)
                 .frame(height: 52)   // centred on the icon
         }
         .padding(.vertical, 6)
@@ -264,18 +266,29 @@ struct SummaryChips: View {
     let items: [String]
     let tint: Color
     var body: some View {
-        HStack(spacing: 6) {
-            ForEach(items, id: \.self) { item in
+        // Shows as many labels as fit, dropping them from the end, so the row never pushes
+        // the button beside the header out of shape.
+        ViewThatFits(in: .horizontal) {
+            ForEach((1...max(1, items.count)).reversed(), id: \.self) { count in
+                row(Array(items.prefix(count)))
+            }
+        }
+    }
+
+    private func row(_ shown: [String]) -> some View {
+        HStack(spacing: 5) {
+            ForEach(shown, id: \.self) { item in
                 Text(item)
                     .font(.caption.weight(.medium))
                     .lineLimit(1)
                     .fixedSize()
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 7)
                     .padding(.vertical, 3)
                     .foregroundStyle(tint)
                     .background(tint.opacity(0.12), in: Capsule())
             }
         }
+        .fixedSize()
     }
 }
 
@@ -312,11 +325,12 @@ struct PresetSettings: View {
     @ObservedObject private var state = AppState.shared
 
     private var summary: [String] {
-        var items = [preset == .document ? "PDF" : (format == "png" ? "PNG" : "JPEG")]
+        // Documents are always PDF, so only photos show their format.
+        var items: [String] = preset == .photo ? [format == "png" ? "PNG" : "JPEG"] : []
         if preset == .document && searchable { items.append("Searchable") }
         items.append(colour ? "Colour" : "Greyscale")
         items.append("\(resolution) dpi")
-        items.append(["auto": "Auto size", "a4": "A4", "a5": "A5", "letter": "Letter", "photo": "6 × 4", "glass": "Whole glass"][paper] ?? paper)
+        items.append(["auto": "Auto", "a4": "A4", "a5": "A5", "letter": "Letter", "photo": "6 × 4", "glass": "Whole glass"][paper] ?? paper)
         if quality == "smaller" && format != "png" { items.append("Smaller") }
         return items
     }
