@@ -80,9 +80,24 @@ if let i = args.firstIndex(of: "--scan-now") {
 // MARK: - Listening for the printer's Scan button
 
 private var lastPress: (packet: [UInt8], time: Date)?
+private var lastHello: Date?
 
 func handle(packet: [UInt8], from printerIP: String) {
     let text = show(packet)
+
+    // When the printer starts up it announces itself ("IP=…;NODENAME=…"): it has forgotten every
+    // registration, so register again straight away rather than waiting for the next renewal.
+    // Its network services can take a moment to be ready, so try twice.
+    if text.contains("NODENAME=") && !text.contains("BUTTON=SCAN") {
+        if let last = lastHello, Date().timeIntervalSince(last) < 30 { return }
+        lastHello = Date()
+        log("The printer has just started up; registering with it again.")
+        for delay in [2.0, 10.0] {
+            DispatchQueue.global().asyncAfter(deadline: .now() + delay) { register(force: true) }
+        }
+        return
+    }
+
     guard text.contains("BUTTON=SCAN") else { return }
     // The printer may send the same message more than once.
     if let last = lastPress, last.packet == packet, Date().timeIntervalSince(last.time) < 10 { return }
