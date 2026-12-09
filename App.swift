@@ -233,7 +233,8 @@ struct PageHeader<Accessory: View>: View {
     @ViewBuilder var accessory: Accessory
 
     var body: some View {
-        HStack(spacing: 14) {
+        // Top-aligned so the icon sits at the same height on every tab, whatever is beside it.
+        HStack(alignment: .top, spacing: 14) {
             Image(systemName: symbol)
                 .font(.system(size: 26, weight: .medium))
                 .symbolRenderingMode(.hierarchical)
@@ -244,13 +245,15 @@ struct PageHeader<Accessory: View>: View {
                 .shadow(color: tint.opacity(0.35), radius: 6, y: 3)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.title2.weight(.semibold))
-                Text(subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                Text(subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
                 if !chips.isEmpty {
                     SummaryChips(items: chips, tint: tint).padding(.top, 3)
                 }
             }
+            .layoutPriority(1)
             Spacer(minLength: 12)
             accessory
+                .frame(height: 52)   // centred on the icon
         }
         .padding(.vertical, 6)
     }
@@ -450,10 +453,11 @@ struct GeneralSettings: View {
                 Toggle("Add the date and time to file names", isOn: $addDate)
             } header: {
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 14) {
+                    HStack(alignment: .top, spacing: 14) {
                         Image(nsImage: NSApp.applicationIconImage)
                             .resizable()
-                            .frame(width: 56, height: 56)
+                            .frame(width: 60, height: 60)
+                            .padding(-4)
                         VStack(alignment: .leading, spacing: 3) {
                             Text("PushScan").font(.title2.weight(.semibold))
                             Text("Version \(version) · Scans from your Brother printer's Scan button")
