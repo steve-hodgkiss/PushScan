@@ -7,7 +7,7 @@ BUILD=~/Library/Caches/PushScan-build
 mkdir -p "$BUILD"
 APP="$BUILD/PushScan.app"
 rm -rf "$APP" && mkdir -p "$APP/Contents/MacOS"
-SOURCES=(main.swift Printer.swift Scanning.swift App.swift)
+SOURCES=(main.swift Printer.swift Scanning.swift Discovery.swift App.swift)
 swiftc -O -target arm64-apple-macos13 $SOURCES -o "$APP/Contents/MacOS/PushScan"
 # Icon: render once, then build the .icns from it.
 [ -f icon-1024.png ] || swift make-icon.swift icon-1024.png
@@ -27,14 +27,17 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>PushScan</string>
   <key>CFBundleIconFile</key><string>PushScan</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.4</string>
-  <key>CFBundleVersion</key><string>5</string>
+  <key>CFBundleShortVersionString</key><string>1.5</string>
+  <key>CFBundleVersion</key><string>6</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>LSRequiresNativeExecution</key><true/>
   <key>LSArchitecturePriority</key><array><string>arm64</string></array>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
-  <key>NSLocalNetworkUsageDescription</key><string>PushScan talks to your Brother printer so its Scan button can send scans to this Mac.</string>
+  <key>NSBonjourServices</key><array>
+    <string>_scanner._tcp</string><string>_uscan._tcp</string><string>_ipp._tcp</string><string>_pdl-datastream._tcp</string>
+  </array>
+  <key>NSLocalNetworkUsageDescription</key><string>PushScan finds your Brother printer and talks to it so its Scan button can send scans to this Mac.</string>
 </dict>
 </plist>
 PLIST

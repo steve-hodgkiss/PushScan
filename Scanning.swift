@@ -38,7 +38,7 @@ enum PresetKey {
 
 /// Settings shared by both presets.
 enum Key {
-    static let printerHost = "PrinterHost", displayName = "DisplayName"
+    static let printerHost = "PrinterHost", printerService = "PrinterService", displayName = "DisplayName"
     static let addDate = "AddDate", afterScan = "AfterScan", notify = "Notify", menuBarIcon = "ShowMenuBarIcon"
 }
 
@@ -49,7 +49,7 @@ enum Settings {
         let paper = Locale.current.measurementSystem == .us ? "letter" : "a4"
         let doc = Preset.document, photo = Preset.photo
         d.register(defaults: [
-            Key.printerHost: "inkjet.local",
+            Key.printerHost: "",
             Key.displayName: String((Host.current().localizedName ?? "Mac").prefix(15)),
             Key.addDate: true,
             Key.afterScan: "open",
@@ -100,7 +100,8 @@ enum Settings {
         d.removeObject(forKey: "FileFormat")
     }
 
-    static var printerHost: String { nonEmpty(d.string(forKey: Key.printerHost)) ?? "inkjet.local" }
+    /// The printer's address, or "" until one is found or chosen.
+    static var printerHost: String { nonEmpty(d.string(forKey: Key.printerHost)) ?? "" }
     /// The name listed on the printer's screen: at most 15 characters, none of ; " =
     static var displayName: String {
         let raw = nonEmpty(d.string(forKey: Key.displayName)) ?? "Mac"
@@ -159,17 +160,33 @@ func onMain(_ work: @escaping (AppState) -> Void) {
 private let registrationQueue = DispatchQueue(label: "registration")
 private var lastRegistrationMessage = ""
 
+private var retryScheduled = false
+
 /// Registers with the printer in the background; logs only when the outcome changes.
+/// If the printer can't be found at its address, looks for it on the network. If registering
+/// fails, tries again every 20 seconds until it works.
 func register(force: Bool = false) {
     registrationQueue.async {
-        let host = Settings.printerHost, name = Settings.displayName
-        let problem = registerWithPrinter(host: host, name: name)
+        var host = Settings.printerHost
+        let name = Settings.displayName
+        if host.isEmpty || resolveIPv4(host) == nil {
+            onMain { if !$0.scanning { $0.status = "Looking for the printer…" } }
+            if let found = rediscoverPrinter() { host = found }
+        }
+        let problem = host.isEmpty ? "No printer chosen yet: use Find Printers in Settings." : registerWithPrinter(host: host, name: name)
         let message = problem ?? "Registered \"\(name)\" with the printer at \(host)."
         if force || message != lastRegistrationMessage { log(message) }
         lastRegistrationMessage = message
         onMain { state in
             state.printerReady = problem == nil
             if !state.scanning { state.status = problem ?? "Ready — listed as “\(name)” on the printer" }
+        }
+        if problem != nil && !retryScheduled {
+            retryScheduled = true
+            registrationQueue.asyncAfter(deadline: .now() + 20) {
+                retryScheduled = false
+                register()
+            }
         }
     }
 }
@@ -200,8 +217,9 @@ private func runScan(_ preset: Preset, button: String?, printerIP: String?, inte
     onMain { $0.progress = 0; $0.scanning = true; $0.status = "Scanning \(preset.rawValue.lowercased())…" }
     let progress: (Double) -> Void = { fraction in onMain { $0.progress = fraction * 0.9 } }
     do {
-        guard let ip = printerIP ?? resolveIPv4(Settings.printerHost) else {
-            throw ScanError(description: "Can't find the printer at \(Settings.printerHost).")
+        guard let ip = printerIP ?? resolveIPv4(Settings.printerHost) ?? rediscoverPrinter().flatMap(resolveIPv4) else {
+            throw ScanError(description: Settings.printerHost.isEmpty ? "No printer chosen yet: use Find Printers in Settings."
+                                                                      : "Can't find the printer at \(Settings.printerHost).")
         }
         let options = Settings.options(preset)
         let result: (pages: [Data], dpi: Int)

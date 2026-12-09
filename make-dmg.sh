@@ -22,12 +22,13 @@ INSTALL
    or an identified developer. Click Done, then open System Settings → Privacy & Security,
    scroll down and click "Open Anyway" next to PushScan, and confirm. You only do this once.
 3. Allow PushScan to find devices on your local network when asked.
-4. PushScan's Settings open on first launch. Check the printer address (inkjet.local)
-   and the name it shows on the printer. It starts automatically when you log in.
+4. PushScan's Settings open on first launch. It finds your Brother printer by itself; if you
+   have more than one, choose it with Find Printers on the Printer tab. It starts automatically
+   when you log in.
 
 SCAN
 On the printer: Scan → Scan to PC → pick this Mac's name → File, OCR, Image or Email.
-Or click PushScan's icon in the menu bar → Scan Now.
+Or click PushScan's icon in the menu bar → Scan Document or Scan Photo.
 
 Each Mac shows up on the printer under its own name.
 EOF

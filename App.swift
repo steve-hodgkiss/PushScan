@@ -69,6 +69,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         let status = NSMenuItem(title: state.status, action: nil, keyEquivalent: "")
         status.isEnabled = false
         menu.addItem(status)
+        if !state.printerReady && !state.scanning {
+            menu.addItem(item("Reconnect to Printer", #selector(reconnect)))
+        }
         menu.addItem(.separator())
 
         for preset in Preset.allCases {
@@ -121,6 +124,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     @objc func openLast() {
         if let url = AppState.shared.lastScan { NSWorkspace.shared.open(url) }
     }
+
+    @objc func reconnect() { register(force: true) }
 
     @objc func quit() { NSApp.terminate(nil) }
 
@@ -224,6 +229,7 @@ struct PageHeader<Accessory: View>: View {
     let tint: Color
     let title: String
     let subtitle: String
+    var chips: [String] = []
     @ViewBuilder var accessory: Accessory
 
     var body: some View {
@@ -239,6 +245,9 @@ struct PageHeader<Accessory: View>: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.title2.weight(.semibold))
                 Text(subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                if !chips.isEmpty {
+                    SummaryChips(items: chips, tint: tint).padding(.top, 3)
+                }
             }
             Spacer(minLength: 12)
             accessory
@@ -256,6 +265,8 @@ struct SummaryChips: View {
             ForEach(items, id: \.self) { item in
                 Text(item)
                     .font(.caption.weight(.medium))
+                    .lineLimit(1)
+                    .fixedSize()
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .foregroundStyle(tint)
@@ -310,16 +321,23 @@ struct PresetSettings: View {
     var body: some View {
         Form {
             Section {
-                Picker("Colour", selection: $colour) {
-                    Text("Colour").tag(true)
-                    Text("Greyscale").tag(false)
-                }
-                .pickerStyle(.segmented)
-                Picker("Resolution", selection: $resolution) {
-                    Text("100 dpi — smallest files").tag(100)
-                    Text("200 dpi").tag(200)
-                    Text("300 dpi — documents").tag(300)
-                    Text("600 dpi — photos").tag(600)
+                LabeledContent("Scan in") {
+                    HStack(spacing: 8) {
+                        Picker("Colour", selection: $colour) {
+                            Text("Colour").tag(true)
+                            Text("Greyscale").tag(false)
+                        }
+                        .pickerStyle(.segmented)
+                        .fixedSize()
+                        Picker("Resolution", selection: $resolution) {
+                            Text("100 dpi").tag(100)
+                            Text("200 dpi").tag(200)
+                            Text("300 dpi").tag(300)
+                            Text("600 dpi").tag(600)
+                        }
+                        .fixedSize()
+                    }
+                    .labelsHidden()
                 }
                 Picker("Size", selection: $paper) {
                     Text("A4").tag("a4")
@@ -328,11 +346,28 @@ struct PresetSettings: View {
                     Text("6 × 4 in photo").tag("photo")
                     Text("Whole glass").tag("glass")
                 }
+                if preset == .photo {
+                    Picker("Format", selection: $format) {
+                        Text("JPEG").tag("jpeg")
+                        Text("PNG — about 4× larger").tag("png")
+                    }
+                }
+                if preset == .document || format == "jpeg" {
+                    Picker("Quality", selection: $quality) {
+                        Text("As scanned — best").tag("scanned")
+                        Text("Smaller files — about half the size").tag("smaller")
+                    }
+                }
+                if preset == .document {
+                    Toggle("Make the PDF searchable", isOn: $searchable)
+                        .help("Recognises the text so you can search it and copy from it.")
+                }
                 Toggle("Turn upside-down pages the right way up", isOn: $turnUpright)
             } header: {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 10) {
                     PageHeader(symbol: preset.symbol, tint: preset.tint, title: preset.rawValue,
-                               subtitle: preset == .document ? "File, OCR and Email on the printer" : "Image on the printer") {
+                               subtitle: preset == .document ? "File, OCR and Email on the printer" : "Image on the printer",
+                               chips: summary) {
                         Button {
                             startScan(preset)
                         } label: {
@@ -343,31 +378,17 @@ struct PresetSettings: View {
                         .controlSize(.large)
                         .disabled(state.scanning)
                     }
-                    SummaryChips(items: summary, tint: preset.tint)
-                    Text("Scan").font(.headline).padding(.top, 8)
+                    Text("Scan").font(.headline).padding(.top, 4)
                 }
                 .textCase(nil)
             }
 
-            Section("File") {
+            Section {
                 if preset == .document {
-                    LabeledContent("Format", value: "PDF — all pages in one file")
-                    Toggle("Make it searchable (recognise text)", isOn: $searchable)
-                } else {
-                    Picker("Format", selection: $format) {
-                        Text("JPEG — one file per page").tag("jpeg")
-                        Text("PNG — one file per page, about 4× larger").tag("png")
-                    }
+                    Toggle("Name it from the contents", isOn: $smartName)
+                        .help("Uses Apple Intelligence on this Mac to name it after who it's from and what it is, such as “zooplus Order”.")
                 }
-                if preset == .document || format == "jpeg" {
-                    Picker("Quality", selection: $quality) {
-                        Text("As scanned — best").tag("scanned")
-                        Text("Smaller files — about half the size").tag("smaller")
-                    }
-                }
-            }
-
-            Section("Save") {
+                TextField(preset == .document && smartName ? "Otherwise name it" : "File name", text: $prefix)
                 LabeledContent("Folder") {
                     HStack {
                         Text(displayPath(folder))
@@ -377,16 +398,12 @@ struct PresetSettings: View {
                         Button("Choose…", action: chooseFolder)
                     }
                 }
-                if preset == .document {
-                    Toggle(isOn: $smartName) {
-                        Text("Name it from the contents")
-                        Text("Uses Apple Intelligence on this Mac to name it after who it's from and what it is, such as “zooplus Order”.")
-                    }
-                }
-                TextField(preset == .document && smartName ? "Otherwise name it" : "File name", text: $prefix)
-                LabeledContent("Example") {
-                    Text(exampleName).foregroundStyle(.secondary)
-                }
+            } header: {
+                Text("Save")
+            } footer: {
+                Text("For example: \(exampleName)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
@@ -475,7 +492,9 @@ struct GeneralSettings: View {
 
 struct PrinterSettings: View {
     @ObservedObject var state = AppState.shared
-    @AppStorage(Key.printerHost) private var printerHost = "inkjet.local"
+    @ObservedObject var discovery = PrinterDiscovery.shared
+    @AppStorage(Key.printerHost) private var printerHost = ""
+    @AppStorage(Key.printerService) private var printerService = ""
     @AppStorage(Key.displayName) private var displayName = "Mac"
 
     private var statusColour: Color { state.scanning ? .blue : state.printerReady ? .green : .orange }
@@ -484,7 +503,7 @@ struct PrinterSettings: View {
     var body: some View {
         Form {
             Section {
-                TextField("Printer address", text: $printerHost)
+                TextField("Printer address", text: $printerHost, prompt: Text("Use Find Printers below"))
                 TextField("Name on the printer", text: $displayName)
                     .onChange(of: displayName) { new in
                         if new.count > 15 { displayName = String(new.prefix(15)) }
@@ -492,7 +511,7 @@ struct PrinterSettings: View {
             } header: {
                 VStack(alignment: .leading, spacing: 12) {
                     PageHeader(symbol: "printer.fill", tint: statusColour, title: statusTitle, subtitle: state.status) {
-                        Button("Register Again", systemImage: "arrow.clockwise") { register(force: true) }
+                        Button("Reconnect", systemImage: "arrow.clockwise") { register(force: true) }
                             .secondaryAction()
                     }
                     .overlay(alignment: .topLeading) {
@@ -513,6 +532,56 @@ struct PrinterSettings: View {
                     .foregroundStyle(.secondary)
             }
 
+            Section {
+                if discovery.printers.isEmpty {
+                    HStack {
+                        Text(discovery.searching ? "Looking for printers…" : "Find the printers on your network to choose one.")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if discovery.searching { ProgressView().controlSize(.small) }
+                    }
+                }
+                ForEach(discovery.printers) { printer in
+                    let chosen = printer.host == printerHost
+                    HStack(spacing: 12) {
+                        Image(systemName: printer.supportsScanButton ? "printer.fill" : "printer")
+                            .font(.title3)
+                            .foregroundStyle(printer.supportsScanButton ? Color.accentColor : .secondary)
+                            .frame(width: 28)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(printer.name)
+                            Text(printer.supportsScanButton ? printer.host : "\(printer.host) · doesn't support the Scan button")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if chosen {
+                            Label("In use", systemImage: "checkmark.circle.fill")
+                                .labelStyle(.titleAndIcon)
+                                .foregroundStyle(.green)
+                                .font(.callout)
+                        } else if printer.supportsScanButton {
+                            Button("Use") { choosePrinter(printer) }
+                                .primaryAction(.accentColor)
+                        }
+                    }
+                    .opacity(printer.supportsScanButton ? 1 : 0.6)
+                }
+            } header: {
+                HStack {
+                    Text("Printers on your network")
+                    Spacer()
+                    Button {
+                        discovery.search()
+                    } label: {
+                        Label(discovery.searching ? "Searching…" : "Find Printers", systemImage: "magnifyingglass")
+                    }
+                    .secondaryAction()
+                    .controlSize(.small)
+                    .disabled(discovery.searching)
+                }
+            }
+
             Section("Scan from this Mac") {
                 HStack(spacing: 10) {
                     ForEach(Preset.allCases) { preset in
@@ -531,6 +600,7 @@ struct PrinterSettings: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { if discovery.printers.isEmpty { discovery.search() } }
     }
 }
 

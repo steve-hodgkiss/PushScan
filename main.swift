@@ -41,6 +41,8 @@ if let i = args.firstIndex(of: "--ocr-test"), args.count > i + 1 {
 if let i = args.firstIndex(of: "--render-settings"), args.count > i + 1 {
     // Draws each Settings tab to a PNG in the given folder, to check the layout.
     _ = NSApplication.shared
+    PrinterDiscovery.shared.search(seconds: 4)
+    RunLoop.main.run(until: Date() + 5)
     let tabs: [(String, AnyView)] = [("document", AnyView(PresetSettings(preset: .document))),
                                      ("photo", AnyView(PresetSettings(preset: .photo))),
                                      ("general", AnyView(GeneralSettings())), ("printer", AnyView(PrinterSettings()))]
@@ -134,12 +136,10 @@ guard startListener() else {
     exit(0)
 }
 
-log("PushScan starting. Printer: \(Settings.printerHost). Documents to \(Settings.folder(.document).path), photos to \(Settings.folder(.photo).path).")
-register()
-let renewal = DispatchSource.makeTimerSource(queue: .global())
-renewal.schedule(deadline: .now() + 300, repeating: 300)   // registrations last 360 s
-renewal.setEventHandler { register() }
-renewal.resume()
+log("PushScan starting. Printer: \(Settings.printerHost.isEmpty ? "not chosen yet" : Settings.printerHost). Documents to \(Settings.folder(.document).path), photos to \(Settings.folder(.photo).path).")
+// Register once the app is running: finding the printer on the network needs the main run loop.
+DispatchQueue.main.async { register() }
+RegistrationKeeper.shared.start()
 
 let app = NSApplication.shared
 let delegate = AppDelegate()
