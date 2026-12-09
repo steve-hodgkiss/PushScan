@@ -1,0 +1,361 @@
+// Talking to the Brother printer: SNMP registration, and scanning over Brother's
+// own protocol on TCP 54921. The scan protocol follows the reverse-engineered
+// brother-scand project (github.com/darsto/brother-scand, MIT), adjusted to what
+// the MFC-J890DW accepts.
+
+import Foundation
+
+struct ScanError: Error, CustomStringConvertible { let description: String }
+
+func show(_ bytes: [UInt8]) -> String {
+    String(decoding: bytes.map { (32...126).contains($0) ? $0 : UInt8(ascii: ".") }, as: UTF8.self)
+}
+
+// MARK: - Addresses
+
+func resolveIPv4(_ host: String) -> String? {
+    var hints = addrinfo()
+    hints.ai_family = AF_INET
+    hints.ai_socktype = SOCK_DGRAM
+    var result: UnsafeMutablePointer<addrinfo>?
+    guard getaddrinfo(host, nil, &hints, &result) == 0, let info = result else { return nil }
+    defer { freeaddrinfo(result) }
+    var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+    info.pointee.ai_addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { p in
+        var a = p.pointee.sin_addr
+        inet_ntop(AF_INET, &a, &buf, socklen_t(INET_ADDRSTRLEN))
+    }
+    return String(cString: buf)
+}
+
+func socketAddress(_ ip: String, _ port: UInt16) -> sockaddr_in {
+    var addr = sockaddr_in()
+    addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = port.bigEndian
+    inet_pton(AF_INET, ip, &addr.sin_addr)
+    return addr
+}
+
+/// The address of this Mac on the interface that reaches the printer.
+func localIP(toward ip: String) -> String? {
+    let fd = socket(AF_INET, SOCK_DGRAM, 0)
+    guard fd >= 0 else { return nil }
+    defer { close(fd) }
+    var addr = socketAddress(ip, 161)
+    let ok = withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+    }
+    guard ok == 0 else { return nil }
+    var local = sockaddr_in()
+    var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+    _ = withUnsafeMutablePointer(to: &local) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) }
+    }
+    var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+    inet_ntop(AF_INET, &local.sin_addr, &buf, socklen_t(INET_ADDRSTRLEN))
+    return String(cString: buf)
+}
+
+// MARK: - Minimal SNMP v1 SET
+
+enum BER {
+    static func length(_ n: Int) -> [UInt8] {
+        if n < 0x80 { return [UInt8(n)] }
+        if n < 0x100 { return [0x81, UInt8(n)] }
+        return [0x82, UInt8(n >> 8), UInt8(n & 0xff)]
+    }
+    static func tlv(_ tag: UInt8, _ value: [UInt8]) -> [UInt8] { [tag] + length(value.count) + value }
+    static func integer(_ i: Int) -> [UInt8] {
+        var bytes: [UInt8] = []
+        var x = i
+        repeat { bytes.insert(UInt8(x & 0xff), at: 0); x >>= 8 } while x > 0
+        if bytes[0] & 0x80 != 0 { bytes.insert(0, at: 0) }
+        return tlv(0x02, bytes)
+    }
+    static func string(_ s: String) -> [UInt8] { tlv(0x04, Array(s.utf8)) }
+    static func oid(_ s: String) -> [UInt8] {
+        let parts = s.split(separator: ".").compactMap { Int($0) }
+        var bytes: [UInt8] = [UInt8(40 * parts[0] + parts[1])]
+        for v in parts.dropFirst(2) {
+            var chunk: [UInt8] = [UInt8(v & 0x7f)]
+            var x = v >> 7
+            while x > 0 { chunk.insert(UInt8(x & 0x7f) | 0x80, at: 0); x >>= 7 }
+            bytes += chunk
+        }
+        return tlv(0x06, bytes)
+    }
+
+    struct Reader {
+        let bytes: [UInt8]
+        var i = 0
+        init(_ b: [UInt8]) { bytes = b }
+        mutating func next() -> (tag: UInt8, value: [UInt8])? {
+            guard i + 2 <= bytes.count else { return nil }
+            let tag = bytes[i]; i += 1
+            var len = Int(bytes[i]); i += 1
+            if len & 0x80 != 0 {
+                let n = len & 0x7f
+                len = 0
+                for _ in 0..<n { guard i < bytes.count else { return nil }; len = len << 8 | Int(bytes[i]); i += 1 }
+            }
+            guard i + len <= bytes.count else { return nil }
+            defer { i += len }
+            return (tag, Array(bytes[i..<i + len]))
+        }
+    }
+    static func intValue(_ b: [UInt8]) -> Int { b.reduce(0) { $0 << 8 | Int($1) } }
+}
+
+/// Sends an SNMP v1 SetRequest with one string value; true if the printer accepted it.
+func snmpSet(ip: String, community: String, oid: String, value: String) -> Bool {
+    let requestID = Int.random(in: 1...0x7fff_ffff)
+    let varbind = BER.tlv(0x30, BER.oid(oid) + BER.string(value))
+    let pdu = BER.tlv(0xA3, BER.integer(requestID) + BER.integer(0) + BER.integer(0) + BER.tlv(0x30, varbind))
+    let packet = BER.tlv(0x30, BER.integer(0) + BER.string(community) + pdu)
+
+    let fd = socket(AF_INET, SOCK_DGRAM, 0)
+    guard fd >= 0 else { return false }
+    defer { close(fd) }
+    var timeout = timeval(tv_sec: 3, tv_usec: 0)
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    var addr = socketAddress(ip, 161)
+
+    for _ in 0..<2 {   // one retry
+        let sent = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                sendto(fd, packet, packet.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard sent == packet.count else { continue }
+        var buf = [UInt8](repeating: 0, count: 1500)
+        let n = recv(fd, &buf, buf.count, 0)
+        guard n > 0 else { continue }
+
+        var outer = BER.Reader(Array(buf[0..<n]))
+        guard let message = outer.next(), message.tag == 0x30 else { return false }
+        var fields = BER.Reader(message.value)
+        _ = fields.next()   // version
+        _ = fields.next()   // community
+        guard let response = fields.next(), response.tag == 0xA2 else { return false }
+        var r = BER.Reader(response.value)
+        guard let id = r.next(), BER.intValue(id.value) == requestID, let error = r.next() else { continue }
+        return BER.intValue(error.value) == 0
+    }
+    return false
+}
+
+// MARK: - Registering for the printer's Scan button
+
+let listenPort: UInt16 = 54925
+/// The printer's "Scan to PC" functions and the app numbers Brother uses for them.
+let buttonFunctions: [(name: String, appNum: Int)] = [("IMAGE", 1), ("OCR", 3), ("EMAIL", 2), ("FILE", 5)]
+
+/// Tells the printer to list this Mac under "Scan to PC". Registrations last 6 minutes.
+/// Returns nil on success, or a message saying what went wrong.
+func registerWithPrinter(host: String, name: String) -> String? {
+    guard let printerIP = resolveIPv4(host) else { return "Can't find the printer at \(host)." }
+    guard let myIP = localIP(toward: printerIP) else { return "No network route to the printer at \(printerIP)." }
+    var failed: [String] = []
+    for f in buttonFunctions {
+        let value = "TYPE=BR;BUTTON=SCAN;USER=\"\(name)\";FUNC=\(f.name);HOST=\(myIP):\(listenPort);APPNUM=\(f.appNum);DURATION=360;CC=1;"
+        if !snmpSet(ip: printerIP, community: "internal", oid: "1.3.6.1.4.1.2435.2.3.9.2.11.1.1.0", value: value) {
+            failed.append(f.name)
+        }
+    }
+    return failed.isEmpty ? nil : "The printer at \(printerIP) didn't accept the registration."
+}
+
+// MARK: - Scanning over TCP 54921
+
+/// A TCP connection with a byte buffer and per-read timeouts.
+final class BrotherConnection {
+    let fd: Int32
+    var buffer: [UInt8] = []
+
+    init(ip: String, port: UInt16) throws {
+        var lastError = "unknown"
+        for attempt in 0..<5 {
+            let s = socket(AF_INET, SOCK_STREAM, 0)
+            var addr = socketAddress(ip, port)
+            let ok = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+            }
+            if ok == 0 { fd = s; return }
+            lastError = String(cString: strerror(errno))
+            close(s)
+            Thread.sleep(forTimeInterval: 0.2 * Double(attempt + 1))
+        }
+        throw ScanError(description: "Couldn't connect to the printer's scan port: \(lastError).")
+    }
+    deinit { close(fd) }
+
+    func send(_ bytes: [UInt8]) throws {
+        var sent = 0
+        while sent < bytes.count {
+            let n = bytes[sent...].withUnsafeBufferPointer { Darwin.send(fd, $0.baseAddress, $0.count, 0) }
+            guard n > 0 else { throw ScanError(description: "Lost the connection to the printer.") }
+            sent += n
+        }
+    }
+
+    /// Reads more data into the buffer. False on timeout or when the printer closed the connection.
+    @discardableResult
+    func fill(timeout: Int) -> Bool {
+        var tv = timeval(tv_sec: timeout, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        var chunk = [UInt8](repeating: 0, count: 65536)
+        let n = recv(fd, &chunk, chunk.count, 0)
+        guard n > 0 else { return false }
+        buffer += chunk[0..<n]
+        return true
+    }
+
+    /// Reads until `done(buffer)` holds, or throws after `timeout` seconds of silence.
+    func read(timeout: Int, what: String, until done: ([UInt8]) -> Bool) throws {
+        while !done(buffer) {
+            guard fill(timeout: timeout) else {
+                throw ScanError(description: "The printer stopped responding (\(what)).")
+            }
+        }
+    }
+}
+
+func paramLines(_ params: [(String, String)]) -> [UInt8] {
+    Array(params.filter { !$0.1.isEmpty }.map { "\($0.0)=\($0.1)\n" }.joined().utf8)
+}
+
+/// Finds the resolution reply "00 LEN 00 digits,…, 00" anywhere in the buffer; returns its body.
+func findResolutionReply(_ b: [UInt8]) -> Range<Int>? {
+    var i = 0
+    while i + 4 <= b.count {
+        let isDigit = (0x30...0x39).contains(b[i + 3])
+        if b[i] == 0x00, b[i + 2] == 0x00, isDigit, b[i + 1] >= 8 {
+            let end = i + 3 + Int(b[i + 1])
+            if end > b.count { return nil }   // not all here yet
+            if b[end - 1] == 0x00 { return (i + 3)..<end }
+        }
+        i += 1
+    }
+    return nil
+}
+
+struct ScanOptions {
+    var dpi: Int
+    var colour: Bool
+    /// Page size in inches; nil scans the whole glass.
+    var paper: (width: Double, height: Double)?
+}
+
+/// Scans every page in the feeder, or one page from the glass. Returns JPEG pages and their dpi.
+/// Works both after a press of the printer's Scan button and when started from the Mac.
+/// `progress` is called with 0–1 as image data arrives (an estimate: the printer doesn't say how big the JPEG
+/// will be, so it uses the bytes per pixel of the last scan in the same colour mode).
+func brotherScan(printerIP: String, options: ScanOptions, progress: ((Double) -> Void)? = nil) throws -> (pages: [Data], dpi: Int) {
+    let conn = try BrotherConnection(ip: printerIP, port: 54921)
+
+    // 1. Greeting: "+OK 200" (or "-NG 401" when busy).
+    try conn.read(timeout: 5, what: "greeting") { $0.contains(0x0a) }
+    guard conn.buffer.first == UInt8(ascii: "+") else {
+        throw ScanError(description: "The printer is busy (\(show(conn.buffer).trimmingCharacters(in: .whitespaces))).")
+    }
+    conn.buffer.removeAll()
+
+    // 2. Ask for the panel's settings (ESC K). The MFC-J890DW answers with a single
+    //    status byte (0xD0); other models send "ID=value" lines. We use our own
+    //    settings either way. Its replies can also lag one step behind (even across
+    //    connections), so don't rely on what arrives here: take whatever comes.
+    try conn.send([0x1b, 0x4b, 0x0a, 0x80])
+    conn.fill(timeout: 2)
+    conn.buffer.removeAll()
+
+    // 3. Resolution inquiry (ESC I). Reply: 00 LEN 00 "dpiX,dpiY,?,?,maxWidth,?,maxHeight," 00,
+    //    possibly after a late status byte, so look for it rather than expect it first.
+    let mode = options.colour ? "CGRAY" : "GRAY64"
+    try conn.send([0x1b, 0x49, 0x0a] + paramLines([("R", "\(options.dpi),\(options.dpi)"), ("M", mode), ("D", "SIN")]) + [0x80])
+    var reply: Range<Int>?
+    try conn.read(timeout: 5, what: "resolution reply") { buffer in
+        reply = findResolutionReply(buffer)
+        return reply != nil
+    }
+    let numbers = String(decoding: conn.buffer[reply!].filter { $0 != 0 }, as: UTF8.self)
+        .split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+    conn.buffer.removeFirst(reply!.upperBound)
+    // Give a late reply time to arrive now, so it isn't mistaken for image data.
+    if conn.buffer.isEmpty { conn.fill(timeout: 1) }
+    conn.buffer.removeAll()
+    guard numbers.count >= 7 else { throw ScanError(description: "The printer sent an unexpected reply.") }
+    let (dpiX, dpiY) = (numbers[0], numbers[1])
+    var width = numbers[4], height = numbers[6]
+    if let paper = options.paper {
+        width = min(width, Int(paper.width * Double(dpiX)))
+        height = min(height, Int(paper.height * Double(dpiY)))
+    }
+
+    // 4. Start (ESC X). This parameter set is what the MFC-J890DW accepts.
+    let start: [(String, String)] = [
+        ("R", "\(dpiX),\(dpiY)"), ("M", mode), ("C", "JPEG"), ("J", "MID"), ("B", "50"), ("N", "50"),
+        ("A", "0,0,\(width),\(height)"), ("S", "NORMAL_SCAN"), ("P", "0"), ("G", "0"), ("L", "128"),
+    ]
+    try conn.send([0x1b, 0x58, 0x0a] + paramLines(start) + [0x80])
+    log("Scanning at \(dpiX) dpi, \(options.colour ? "colour" : "greyscale"), \(width)×\(height)…")
+
+    // 5. Image stream. Each chunk has a 12-byte header:
+    //    [0] 0x64 image data | 0x82 end of page,  [1..2] 0x0007,  [10..11] payload length (LE).
+    //    A lone 0x80 (or silence) between pages means there are no more pages.
+    var pages: [Data] = []
+    var page = Data()
+    var inPage = false
+    let ratioKey = "BytesPerPixel.\(options.colour ? "Colour" : "Grey").\(dpiX)"
+    let ratio = UserDefaults.standard.double(forKey: ratioKey)
+    let expected = Double(width * height) * (ratio > 0 ? ratio : (options.colour ? 0.35 : 0.15))
+    var lastReported = -1.0
+    func report() {
+        let fraction = min(0.97, Double(page.count) / expected)
+        if fraction - lastReported >= 0.01 { lastReported = fraction; progress?(fraction) }
+    }
+    progress?(0)
+    while true {
+        if conn.buffer.isEmpty {
+            guard conn.fill(timeout: inPage ? 30 : 60) else { break }
+            continue
+        }
+        let id = conn.buffer[0]
+        if id == 0x80 { break }
+        if id == 0x64 {
+            if conn.buffer.count < 12 { guard conn.fill(timeout: 30) else { break }; continue }
+            let length = Int(conn.buffer[10]) | Int(conn.buffer[11]) << 8
+            if conn.buffer.count < 12 + length { guard conn.fill(timeout: 30) else { break }; continue }
+            page.append(contentsOf: conn.buffer[12..<12 + length])
+            conn.buffer.removeFirst(12 + length)
+            inPage = true
+            report()
+        } else if id == 0x82 {
+            // End of page. Its header is 10 or 12 bytes; take 10 when a new chunk or 0x80 follows at byte 10.
+            if conn.buffer.count < 10 { guard conn.fill(timeout: 5) else { break }; continue }
+            if conn.buffer.count < 12 { conn.fill(timeout: 1) }
+            let b = conn.buffer
+            let ten = b.count == 10 || b[10] == 0x80 || (b.count > 12 && (b[10] == 0x64 || b[10] == 0x82) && b[11] == 0x07 && b[12] == 0x00)
+            conn.buffer.removeFirst(ten ? 10 : min(12, b.count))
+            if !page.isEmpty {
+                pages.append(page)
+                log("Got page \(pages.count) (\(page.count / 1024) KB).")
+                UserDefaults.standard.set(Double(page.count) / Double(width * height), forKey: ratioKey)
+                lastReported = -1
+                progress?(0)
+            }
+            page = Data()
+            inPage = false
+        } else if !inPage && pages.isEmpty && page.isEmpty {
+            // A stray byte before the first image (a late reply): skip it.
+            conn.buffer.removeFirst()
+        } else if conn.buffer.count == 1 {
+            throw ScanError(description: String(format: "The printer reported error 0x%02X.", id))
+        } else {
+            throw ScanError(description: "The printer sent unexpected data.")
+        }
+    }
+    if !page.isEmpty { pages.append(page) }
+    guard !pages.isEmpty else { throw ScanError(description: "The printer didn't send any pages.") }
+    return (pages, dpiY)
+}

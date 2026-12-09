@@ -1,0 +1,557 @@
+// The menu bar item and the Settings window.
+
+import AppKit
+import Combine
+import ServiceManagement
+import SwiftUI
+import UserNotifications
+
+let showSettingsNotification = Notification.Name("local.pushscan.showSettings")
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotificationCenterDelegate {
+    private var statusItem: NSStatusItem!
+    private var settingsWindow: NSWindow?
+    private var watchers: Set<AnyCancellable> = []
+    private var lastPrinterSettings = ""
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem.button?.image = menuBarIcon(progress: nil)
+        let menu = NSMenu()
+        menu.delegate = self
+        statusItem.menu = menu
+        statusItem.isVisible = Settings.d.bool(forKey: Key.menuBarIcon)
+
+        UNUserNotificationCenter.current().delegate = self
+
+        // Opening PushScan again (from Finder or Spotlight) shows Settings.
+        DistributedNotificationCenter.default().addObserver(forName: showSettingsNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.showSettings()
+        }
+
+        // While scanning, fill in the menu bar icon and show a progress bar under it.
+        AppState.shared.$scanning.combineLatest(AppState.shared.$progress)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] scanning, progress in
+                self?.statusItem.button?.image = menuBarIcon(progress: scanning ? progress : nil)
+            }.store(in: &watchers)
+
+        // React to Settings changes: show or hide the icon, and register again if the printer or name changed.
+        lastPrinterSettings = Settings.printerHost + "|" + Settings.displayName
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .debounce(for: .seconds(1), scheduler: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.statusItem.isVisible = Settings.d.bool(forKey: Key.menuBarIcon)
+                let printer = Settings.printerHost + "|" + Settings.displayName
+                if printer != self.lastPrinterSettings {
+                    self.lastPrinterSettings = printer
+                    register(force: true)
+                }
+            }.store(in: &watchers)
+
+        // First launch on this Mac: start at login, and open Settings so the printer can be checked.
+        log("Start at login: \(["off", "on", "needs approval in System Settings", "not found"][min(SMAppService.mainApp.status.rawValue, 3)])")
+        if !Settings.d.bool(forKey: "HasLaunched") {
+            Settings.d.set(true, forKey: "HasLaunched")
+            do { try SMAppService.mainApp.register() } catch { log("Couldn't add the login item: \(error.localizedDescription)") }
+            showSettings()
+        } else if !Settings.d.bool(forKey: Key.menuBarIcon) {
+            showSettings()
+        }
+    }
+
+    // Rebuilt every time it opens, so it shows the current status.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        let state = AppState.shared
+        menu.removeAllItems()
+
+        let status = NSMenuItem(title: state.status, action: nil, keyEquivalent: "")
+        status.isEnabled = false
+        menu.addItem(status)
+        menu.addItem(.separator())
+
+        for preset in Preset.allCases {
+            let title = state.scanning ? "Scanning…" : "Scan \(preset.rawValue)"
+            let scan = NSMenuItem(title: title, action: state.scanning ? nil : #selector(scanPreset(_:)), keyEquivalent: "")
+            scan.target = self
+            scan.representedObject = preset.rawValue
+            scan.image = NSImage(systemSymbolName: preset == .document ? "doc.text" : "photo", accessibilityDescription: nil)
+            menu.addItem(scan)
+        }
+        menu.addItem(.separator())
+        let docFolder = Settings.folder(.document), photoFolder = Settings.folder(.photo)
+        if docFolder == photoFolder {
+            menu.addItem(folderItem("Open Scans Folder", .document))
+        } else {
+            menu.addItem(folderItem("Open Documents Folder", .document))
+            menu.addItem(folderItem("Open Photos Folder", .photo))
+        }
+        if let last = state.lastScan {
+            let open = item("Open “\(last.lastPathComponent)”", #selector(openLast))
+            menu.addItem(open)
+        }
+        menu.addItem(.separator())
+        menu.addItem(item("Settings…", #selector(showSettings), key: ","))
+        menu.addItem(item("Quit PushScan", #selector(quit), key: "q"))
+    }
+
+    private func item(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
+        let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        i.target = self
+        return i
+    }
+
+    private func folderItem(_ title: String, _ preset: Preset) -> NSMenuItem {
+        let i = item(title, #selector(openFolder(_:)))
+        i.representedObject = preset.rawValue
+        return i
+    }
+
+    @objc func scanPreset(_ sender: NSMenuItem) {
+        startScan(Preset(rawValue: sender.representedObject as? String ?? "") ?? .document)
+    }
+
+    @objc func openFolder(_ sender: NSMenuItem) {
+        let folder = Settings.folder(Preset(rawValue: sender.representedObject as? String ?? "") ?? .document)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(folder)
+    }
+
+    @objc func openLast() {
+        if let url = AppState.shared.lastScan { NSWorkspace.shared.open(url) }
+    }
+
+    @objc func quit() { NSApp.terminate(nil) }
+
+    @objc func showSettings() {
+        if settingsWindow == nil {
+            let tabs = NSTabViewController()
+            tabs.tabStyle = .toolbar
+            func add(_ title: String, _ symbol: String, _ view: some View) {
+                let host = NSHostingController(rootView: view.frame(width: 540).fixedSize(horizontal: false, vertical: true))
+                host.sizingOptions = [.preferredContentSize]
+                host.title = title
+                let item = NSTabViewItem(viewController: host)
+                item.label = title
+                item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+                tabs.addTabViewItem(item)
+            }
+            add("Document", "doc.text.viewfinder", PresetSettings(preset: .document))
+            add("Photo", "photo", PresetSettings(preset: .photo))
+            add("General", "gearshape", GeneralSettings())
+            add("Printer", "printer", PrinterSettings())
+
+            let window = NSWindow(contentViewController: tabs)
+            window.styleMask = [.titled, .closable, .miniaturizable]
+            window.toolbarStyle = .preference
+            window.isReleasedWhenClosed = false
+            window.center()
+            settingsWindow = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    // Clicking a "Scan saved" notification opens the file.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        if let path = response.notification.request.content.userInfo["path"] as? String {
+            NSWorkspace.shared.open(URL(fileURLWithPath: path))
+        }
+        completionHandler()
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner])
+    }
+}
+
+/// The menu bar icon. While scanning it's filled in, with a thin progress bar underneath.
+/// A template image, so it follows the menu bar's light or dark appearance.
+func menuBarIcon(progress: Double?) -> NSImage {
+    let name = progress == nil ? "doc.viewfinder" : "doc.viewfinder.fill"
+    let config = NSImage.SymbolConfiguration(pointSize: progress == nil ? 15 : 13, weight: .regular)
+    guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: "PushScan")?
+        .withSymbolConfiguration(config) else { return NSImage() }
+    guard let progress else {
+        symbol.isTemplate = true
+        return symbol
+    }
+    let size = NSSize(width: 20, height: 20)
+    let image = NSImage(size: size, flipped: false) { _ in
+        let s = symbol.size
+        symbol.draw(in: NSRect(x: (size.width - s.width) / 2, y: 5 + (15 - s.height) / 2, width: s.width, height: s.height))
+        let track = NSRect(x: 2, y: 0.5, width: size.width - 4, height: 2.5)
+        NSColor.black.withAlphaComponent(0.3).setFill()
+        NSBezierPath(roundedRect: track, xRadius: 1.25, yRadius: 1.25).fill()
+        var bar = track
+        bar.size.width = max(2.5, track.width * min(1, progress))
+        NSColor.black.setFill()
+        NSBezierPath(roundedRect: bar, xRadius: 1.25, yRadius: 1.25).fill()
+        return true
+    }
+    image.isTemplate = true
+    image.accessibilityDescription = "PushScan, scanning \(Int(progress * 100))%"
+    return image
+}
+
+// MARK: - Settings window
+
+// Liquid Glass is for controls floating above content: the toolbar tabs and the action
+// buttons use it; headers and settings stay in the content layer. Older macOS gets the
+// standard bordered look.
+extension View {
+    /// The one main action on a page.
+    @ViewBuilder func primaryAction(_ tint: Color) -> some View {
+        if #available(macOS 26, *) { buttonStyle(.glassProminent).tint(tint) }
+        else { buttonStyle(.borderedProminent).tint(tint) }
+    }
+    @ViewBuilder func secondaryAction() -> some View {
+        if #available(macOS 26, *) { buttonStyle(.glass) } else { buttonStyle(.bordered) }
+    }
+}
+
+extension Preset {
+    var tint: Color { self == .document ? .blue : .orange }
+    var symbol: String { self == .document ? "doc.text.viewfinder" : "photo.on.rectangle.angled" }
+}
+
+/// A tab's header: an icon tile, a title, a line under it, and an optional main action.
+struct PageHeader<Accessory: View>: View {
+    let symbol: String
+    let tint: Color
+    let title: String
+    let subtitle: String
+    @ViewBuilder var accessory: Accessory
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol)
+                .font(.system(size: 26, weight: .medium))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(.white)
+                .frame(width: 52, height: 52)
+                .background(LinearGradient(colors: [tint.opacity(0.75), tint], startPoint: .top, endPoint: .bottom),
+                            in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .shadow(color: tint.opacity(0.35), radius: 6, y: 3)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.title2.weight(.semibold))
+                Text(subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer(minLength: 12)
+            accessory
+        }
+        .padding(.vertical, 6)
+    }
+}
+
+/// Small rounded labels summing up the current settings.
+struct SummaryChips: View {
+    let items: [String]
+    let tint: Color
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(items, id: \.self) { item in
+                Text(item)
+                    .font(.caption.weight(.medium))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .foregroundStyle(tint)
+                    .background(tint.opacity(0.12), in: Capsule())
+            }
+        }
+    }
+}
+
+/// Scan and save settings for one preset.
+struct PresetSettings: View {
+    let preset: Preset
+    @AppStorage private var colour: Bool
+    @AppStorage private var resolution: Int
+    @AppStorage private var paper: String
+    @AppStorage private var format: String
+    @AppStorage private var quality: String
+    @AppStorage private var searchable: Bool
+    @AppStorage private var turnUpright: Bool
+    @AppStorage private var folder: String
+    @AppStorage private var prefix: String
+    @AppStorage(Key.addDate) private var addDate = true
+
+    init(preset: Preset) {
+        self.preset = preset
+        let doc = preset == .document
+        _colour = AppStorage(wrappedValue: true, preset.key(PresetKey.colour))
+        _resolution = AppStorage(wrappedValue: doc ? 300 : 600, preset.key(PresetKey.resolution))
+        _paper = AppStorage(wrappedValue: doc ? "a4" : "glass", preset.key(PresetKey.paper))
+        _format = AppStorage(wrappedValue: doc ? "pdf" : "jpeg", preset.key(PresetKey.format))
+        _quality = AppStorage(wrappedValue: "scanned", preset.key(PresetKey.quality))
+        _searchable = AppStorage(wrappedValue: doc, preset.key(PresetKey.searchable))
+        _turnUpright = AppStorage(wrappedValue: doc, preset.key(PresetKey.turnUpright))
+        _folder = AppStorage(wrappedValue: "~/Documents/Scans", preset.key(PresetKey.folder))
+        _prefix = AppStorage(wrappedValue: preset.rawValue, preset.key(PresetKey.prefix))
+    }
+
+    @ObservedObject private var state = AppState.shared
+
+    private var summary: [String] {
+        var items = [preset == .document ? "PDF" : (format == "png" ? "PNG" : "JPEG")]
+        if preset == .document && searchable { items.append("Searchable") }
+        items.append(colour ? "Colour" : "Greyscale")
+        items.append("\(resolution) dpi")
+        items.append(["a4": "A4", "a5": "A5", "letter": "Letter", "photo": "6 × 4", "glass": "Whole glass"][paper] ?? paper)
+        if quality == "smaller" && format != "png" { items.append("Smaller") }
+        return items
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Colour", selection: $colour) {
+                    Text("Colour").tag(true)
+                    Text("Greyscale").tag(false)
+                }
+                .pickerStyle(.segmented)
+                Picker("Resolution", selection: $resolution) {
+                    Text("100 dpi — smallest files").tag(100)
+                    Text("200 dpi").tag(200)
+                    Text("300 dpi — documents").tag(300)
+                    Text("600 dpi — photos").tag(600)
+                }
+                Picker("Size", selection: $paper) {
+                    Text("A4").tag("a4")
+                    Text("A5").tag("a5")
+                    Text("US Letter").tag("letter")
+                    Text("6 × 4 in photo").tag("photo")
+                    Text("Whole glass").tag("glass")
+                }
+                Toggle("Turn upside-down pages the right way up", isOn: $turnUpright)
+            } header: {
+                VStack(alignment: .leading, spacing: 12) {
+                    PageHeader(symbol: preset.symbol, tint: preset.tint, title: preset.rawValue,
+                               subtitle: preset == .document ? "File, OCR and Email on the printer" : "Image on the printer") {
+                        Button {
+                            startScan(preset)
+                        } label: {
+                            Label(state.scanning ? "Scanning…" : "Scan", systemImage: "scanner")
+                                .padding(.horizontal, 6)
+                        }
+                        .primaryAction(preset.tint)
+                        .controlSize(.large)
+                        .disabled(state.scanning)
+                    }
+                    SummaryChips(items: summary, tint: preset.tint)
+                    Text("Scan").font(.headline).padding(.top, 8)
+                }
+                .textCase(nil)
+            }
+
+            Section("File") {
+                if preset == .document {
+                    LabeledContent("Format", value: "PDF — all pages in one file")
+                    Toggle("Make it searchable (recognise text)", isOn: $searchable)
+                } else {
+                    Picker("Format", selection: $format) {
+                        Text("JPEG — one file per page").tag("jpeg")
+                        Text("PNG — one file per page, about 4× larger").tag("png")
+                    }
+                }
+                if preset == .document || format == "jpeg" {
+                    Picker("Quality", selection: $quality) {
+                        Text("As scanned — best").tag("scanned")
+                        Text("Smaller files — about half the size").tag("smaller")
+                    }
+                }
+            }
+
+            Section("Save") {
+                LabeledContent("Folder") {
+                    HStack {
+                        Text(displayPath(folder))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .foregroundStyle(.secondary)
+                        Button("Choose…", action: chooseFolder)
+                    }
+                }
+                TextField("File name", text: $prefix)
+                LabeledContent("Example") {
+                    Text(exampleName).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var exampleName: String {
+        let name = prefix.trimmingCharacters(in: .whitespaces).isEmpty ? preset.rawValue : prefix
+        let ext = preset == .document ? "pdf" : (format == "png" ? "png" : "jpg")
+        return (addDate ? "\(name) \(timestamp())" : name) + "." + ext
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Choose"
+        panel.directoryURL = Settings.folder(preset)
+        if panel.runModal() == .OK, let url = panel.url {
+            folder = displayPath(url.path)
+        }
+    }
+}
+
+func displayPath(_ path: String) -> String {
+    (path as NSString).expandingTildeInPath.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+}
+
+/// Settings shared by both presets.
+struct GeneralSettings: View {
+    @AppStorage(Key.addDate) private var addDate = true
+    @AppStorage(Key.afterScan) private var afterScan = "open"
+    @AppStorage(Key.notify) private var notify = true
+    @AppStorage(Key.menuBarIcon) private var menuBarIcon = true
+
+    private var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Add the date and time to file names", isOn: $addDate)
+            } header: {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 14) {
+                        Image(nsImage: NSApp.applicationIconImage)
+                            .resizable()
+                            .frame(width: 56, height: 56)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("PushScan").font(.title2.weight(.semibold))
+                            Text("Version \(version) · Scans from your Brother printer's Scan button")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                    Text("File names").font(.headline).padding(.top, 8)
+                }
+                .textCase(nil)
+            }
+            Section("After scanning") {
+                Picker("Then", selection: $afterScan) {
+                    Text("Open the scan").tag("open")
+                    Text("Show it in Finder").tag("reveal")
+                    Text("Do nothing").tag("nothing")
+                }
+                Toggle("Show a notification", isOn: $notify)
+            }
+            Section {
+                Toggle("Show PushScan in the menu bar", isOn: $menuBarIcon)
+                LoginItemToggle()
+            } header: {
+                Text("PushScan")
+            } footer: {
+                if !menuBarIcon {
+                    Text("To get back here, open PushScan from your Applications folder.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+struct PrinterSettings: View {
+    @ObservedObject var state = AppState.shared
+    @AppStorage(Key.printerHost) private var printerHost = "inkjet.local"
+    @AppStorage(Key.displayName) private var displayName = "Mac"
+
+    private var statusColour: Color { state.scanning ? .blue : state.printerReady ? .green : .orange }
+    private var statusTitle: String { state.scanning ? "Scanning" : state.printerReady ? "Ready" : "Not connected" }
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Printer address", text: $printerHost)
+                TextField("Name on the printer", text: $displayName)
+                    .onChange(of: displayName) { new in
+                        if new.count > 15 { displayName = String(new.prefix(15)) }
+                    }
+            } header: {
+                VStack(alignment: .leading, spacing: 12) {
+                    PageHeader(symbol: "printer.fill", tint: statusColour, title: statusTitle, subtitle: state.status) {
+                        Button("Register Again", systemImage: "arrow.clockwise") { register(force: true) }
+                            .secondaryAction()
+                    }
+                    .overlay(alignment: .topLeading) {
+                        Circle()
+                            .fill(statusColour)
+                            .frame(width: 14, height: 14)
+                            .overlay(Circle().stroke(.background, lineWidth: 2.5))
+                            .offset(x: 44, y: 2)
+                            .opacity(state.scanning ? 0.6 : 1)
+                            .animation(state.scanning ? .easeInOut(duration: 0.8).repeatForever() : .default, value: state.scanning)
+                    }
+                    Text("Printer").font(.headline).padding(.top, 8)
+                }
+                .textCase(nil)
+            } footer: {
+                Text("On the printer choose Scan → Scan to PC → \(Settings.displayName), then File, OCR, Image or Email.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Scan from this Mac") {
+                HStack(spacing: 10) {
+                    ForEach(Preset.allCases) { preset in
+                        Button {
+                            startScan(preset)
+                        } label: {
+                            Label("Scan \(preset.rawValue)", systemImage: preset.symbol)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .secondaryAction()
+                        .tint(preset.tint)
+                        .controlSize(.large)
+                        .disabled(state.scanning)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// "Start at login", using the system's login items (System Settings → General → Login Items).
+final class LoginItem: ObservableObject {
+    static let shared = LoginItem()
+    @Published var status = SMAppService.mainApp.status
+
+    func set(_ on: Bool) {
+        if on { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
+        status = SMAppService.mainApp.status
+    }
+}
+
+struct LoginItemToggle: View {
+    @ObservedObject var item = LoginItem.shared
+
+    var body: some View {
+        Toggle("Start PushScan when you log in", isOn: Binding(
+            get: { item.status == .enabled || item.status == .requiresApproval },
+            set: { item.set($0) }
+        ))
+        if item.status == .requiresApproval {
+            HStack {
+                Text("macOS needs your OK to start PushScan at login.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
+            }
+        }
+    }
+}
