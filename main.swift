@@ -69,6 +69,21 @@ if let i = args.firstIndex(of: "--render-settings"), args.count > i + 1 {
     }
     exit(0)
 }
+if let i = args.firstIndex(of: "--autosize-test"), args.count > i + 3 {
+    // --autosize-test <image.jpg> <dpi> <document|photo> [out.jpg]: shows what Auto-detect would keep.
+    let data = try! Data(contentsOf: URL(fileURLWithPath: args[i + 1]))
+    let mode: AutoSizeMode = args[i + 3] == "photo" ? .photo : .document
+    if let source = CGImageSourceCreateWithData(data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+       let found = detectContent(in: image, dpi: Int(args[i + 2]) ?? 300, mode: mode) {
+        print("\(image.width)×\(image.height) → \(found.size): \(found.rect)")
+        if args.count > i + 4, let crop = autoCropped(data, dpi: Int(args[i + 2]) ?? 300, mode: mode) {
+            try! crop.data.write(to: URL(fileURLWithPath: args[i + 4]))
+        }
+    } else {
+        print("Nothing to crop: keeps the whole glass.")
+    }
+    exit(0)
+}
 if let i = args.firstIndex(of: "--scan-now") {
     // Optional: "photo", or a printer button name (FILE, IMAGE, OCR, EMAIL) to act as that button would.
     let arg = args.count > i + 1 ? args[i + 1].uppercased() : ""

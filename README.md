@@ -9,6 +9,9 @@ so the printer's **Scan → Scan to PC** button works on macOS without Rosetta.
   named from the contents.
   Used by File, OCR and Email on the printer.
 - **Photo** preset: JPEG or PNG. Used by Image on the printer.
+- **Auto-detect size** (default): scans the whole glass and crops to what is on it. Documents are
+  found by the faint shadow along their edge and snapped to a standard paper size; photos are
+  cropped to their own edges.
 - Settings window with tabs, progress bar under the menu bar icon, starts at login.
 
 ## Build

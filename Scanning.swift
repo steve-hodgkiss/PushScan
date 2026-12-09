@@ -46,7 +46,6 @@ enum Settings {
     static var d: UserDefaults { .standard }
 
     static func registerDefaults() {
-        let paper = Locale.current.measurementSystem == .us ? "letter" : "a4"
         let doc = Preset.document, photo = Preset.photo
         d.register(defaults: [
             Key.printerHost: "",
@@ -58,7 +57,7 @@ enum Settings {
 
             doc.key(PresetKey.colour): true,
             doc.key(PresetKey.resolution): 300,
-            doc.key(PresetKey.paper): paper,
+            doc.key(PresetKey.paper): "auto",
             doc.key(PresetKey.format): "pdf",
             doc.key(PresetKey.quality): "scanned",
             doc.key(PresetKey.searchable): true,
@@ -69,7 +68,7 @@ enum Settings {
 
             photo.key(PresetKey.colour): true,
             photo.key(PresetKey.resolution): 600,
-            photo.key(PresetKey.paper): "glass",
+            photo.key(PresetKey.paper): "auto",
             photo.key(PresetKey.format): "jpeg",
             photo.key(PresetKey.quality): "scanned",
             photo.key(PresetKey.searchable): false,
@@ -120,6 +119,9 @@ enum Settings {
     static func format(_ p: Preset) -> String { p == .document ? "pdf" : (d.string(forKey: p.key(PresetKey.format)) ?? "jpeg") }
     static func smaller(_ p: Preset) -> Bool { d.string(forKey: p.key(PresetKey.quality)) == "smaller" }
     static func flag(_ p: Preset, _ name: String) -> Bool { d.bool(forKey: p.key(name)) }
+
+    /// Scan the whole glass and crop to what's on it.
+    static func autoSize(_ p: Preset) -> Bool { (d.string(forKey: p.key(PresetKey.paper)) ?? "auto") == "auto" }
 
     static func options(_ p: Preset) -> ScanOptions {
         let paper: (Double, Double)? = switch d.string(forKey: p.key(PresetKey.paper)) {
@@ -232,7 +234,18 @@ private func runScan(_ preset: Preset, button: String?, printerIP: String?, inte
             result = try brotherScan(printerIP: ip, options: options, progress: progress)
         }
         onMain { $0.progress = 0.92 }
-        let url = try save(result.pages, dpi: result.dpi, preset: preset, button: button)
+        var pages = result.pages
+        if Settings.autoSize(preset) {
+            pages = pages.enumerated().map { i, page in
+                guard let crop = autoCropped(page, dpi: result.dpi, mode: preset == .photo ? .photo : .document) else {
+                    log("Page \(i + 1): kept the whole glass (no edges found, or it fills the glass).")
+                    return page
+                }
+                log("Page \(i + 1): detected \(crop.size).")
+                return crop.data
+            }
+        }
+        let url = try save(pages, dpi: result.dpi, preset: preset, button: button)
         let n = result.pages.count
         log("Saved \(n) page\(n == 1 ? "" : "s") to \(url.path)")
         onMain {

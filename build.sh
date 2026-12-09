@@ -7,7 +7,7 @@ BUILD=~/Library/Caches/PushScan-build
 mkdir -p "$BUILD"
 APP="$BUILD/PushScan.app"
 rm -rf "$APP" && mkdir -p "$APP/Contents/MacOS"
-SOURCES=(main.swift Printer.swift Scanning.swift Discovery.swift App.swift)
+SOURCES=(main.swift Printer.swift Scanning.swift Discovery.swift AutoSize.swift App.swift)
 swiftc -O -target arm64-apple-macos13 $SOURCES -o "$APP/Contents/MacOS/PushScan"
 # Icon: render once, then build the .icns from it.
 [ -f icon-1024.png ] || swift make-icon.swift icon-1024.png
@@ -27,8 +27,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>PushScan</string>
   <key>CFBundleIconFile</key><string>PushScan</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.5.3</string>
-  <key>CFBundleVersion</key><string>9</string>
+  <key>CFBundleShortVersionString</key><string>1.6</string>
+  <key>CFBundleVersion</key><string>10</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>LSRequiresNativeExecution</key><true/>

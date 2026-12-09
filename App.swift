@@ -299,7 +299,7 @@ struct PresetSettings: View {
         let doc = preset == .document
         _colour = AppStorage(wrappedValue: true, preset.key(PresetKey.colour))
         _resolution = AppStorage(wrappedValue: doc ? 300 : 600, preset.key(PresetKey.resolution))
-        _paper = AppStorage(wrappedValue: doc ? "a4" : "glass", preset.key(PresetKey.paper))
+        _paper = AppStorage(wrappedValue: "auto", preset.key(PresetKey.paper))
         _format = AppStorage(wrappedValue: doc ? "pdf" : "jpeg", preset.key(PresetKey.format))
         _quality = AppStorage(wrappedValue: "scanned", preset.key(PresetKey.quality))
         _searchable = AppStorage(wrappedValue: doc, preset.key(PresetKey.searchable))
@@ -316,7 +316,7 @@ struct PresetSettings: View {
         if preset == .document && searchable { items.append("Searchable") }
         items.append(colour ? "Colour" : "Greyscale")
         items.append("\(resolution) dpi")
-        items.append(["a4": "A4", "a5": "A5", "letter": "Letter", "photo": "6 × 4", "glass": "Whole glass"][paper] ?? paper)
+        items.append(["auto": "Auto size", "a4": "A4", "a5": "A5", "letter": "Letter", "photo": "6 × 4", "glass": "Whole glass"][paper] ?? paper)
         if quality == "smaller" && format != "png" { items.append("Smaller") }
         return items
     }
@@ -343,6 +343,8 @@ struct PresetSettings: View {
                     .labelsHidden()
                 }
                 Picker("Size", selection: $paper) {
+                    Text("Auto-detect").tag("auto")
+                    Divider()
                     Text("A4").tag("a4")
                     Text("A5").tag("a5")
                     Text("US Letter").tag("letter")
