@@ -35,8 +35,9 @@ final class PrinterDiscovery: NSObject, ObservableObject, NetServiceBrowserDeleg
         if let done { waiting.append(done) }
         guard !searching else { return }
         searching = true
+        // Keep showing the last results while searching, and update the list once at the end:
+        // changing it as each printer turns up resizes the Settings window and makes it flash.
         found = [:]
-        printers = []
         for type in Self.types {
             let browser = NetServiceBrowser()
             browser.delegate = self
@@ -48,8 +49,11 @@ final class PrinterDiscovery: NSObject, ObservableObject, NetServiceBrowserDeleg
             resolving.forEach { $0.stop() }
             browsers = []
             resolving = []
+            let result = found.values.sorted {
+                $0.supportsScanButton != $1.supportsScanButton ? $0.supportsScanButton : $0.name < $1.name
+            }
+            if result != printers { printers = result }
             searching = false
-            let result = printers
             let callbacks = waiting
             waiting = []
             callbacks.forEach { $0(result) }
@@ -90,9 +94,6 @@ final class PrinterDiscovery: NSObject, ObservableObject, NetServiceBrowserDeleg
         printer.supportsScanButton = printer.supportsScanButton || isBrotherScanner
         if let model = txt["ty"], !model.isEmpty { printer.model = model }
         found[service.name] = printer
-        printers = found.values.sorted {
-            $0.supportsScanButton != $1.supportsScanButton ? $0.supportsScanButton : $0.name < $1.name
-        }
     }
 }
 

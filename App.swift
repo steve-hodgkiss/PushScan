@@ -538,12 +538,8 @@ struct PrinterSettings: View {
 
             Section {
                 if discovery.printers.isEmpty {
-                    HStack {
-                        Text(discovery.searching ? "Looking for printers…" : "Find the printers on your network to choose one.")
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        if discovery.searching { ProgressView().controlSize(.small) }
-                    }
+                    Text(discovery.searching ? "Looking for printers…" : "Find the printers on your network to choose one.")
+                        .foregroundStyle(.secondary)
                 }
                 ForEach(discovery.printers) { printer in
                     let chosen = printer.host == printerHost
@@ -575,10 +571,14 @@ struct PrinterSettings: View {
                 HStack {
                     Text("Printers on your network")
                     Spacer()
+                    // Same size whether or not it's searching, so nothing around it moves.
+                    ProgressView()
+                        .controlSize(.small)
+                        .opacity(discovery.searching ? 1 : 0)
                     Button {
                         discovery.search()
                     } label: {
-                        Label(discovery.searching ? "Searching…" : "Find Printers", systemImage: "magnifyingglass")
+                        Label("Find Printers", systemImage: "magnifyingglass")
                     }
                     .secondaryAction()
                     .controlSize(.small)
