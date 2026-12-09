@@ -107,23 +107,38 @@ func choosePrinter(_ printer: FoundPrinter) {
     register(force: true)
 }
 
-/// When the printer can't be reached by its address, look for it on the network: the one with the
-/// same Bonjour name, or the only Brother scanner if there is just one. Returns its address if it changed.
-/// Call off the main thread.
+private var reportedPrinters: Set<String> = []
+
+/// When no printer has been chosen yet (first setup), picks the only Brother scanner on the network.
+/// Once one is chosen, it never switches by itself: anything on the network can claim to be a Brother
+/// scanner. If the chosen printer can't be reached and another is found, it says so instead.
+/// Returns the new address when it chose one. Call off the main thread.
 func rediscoverPrinter() -> String? {
     let scanners = PrinterDiscovery.searchAndWait().filter(\.supportsScanButton)
-    let known = Settings.d.string(forKey: Key.printerService)
-    let match = scanners.first { $0.name == known } ?? (scanners.count == 1 ? scanners[0] : nil)
-    guard let match else {
-        log(scanners.isEmpty ? "No Brother scanners found on the network."
-                             : "Found \(scanners.count) Brother scanners; choose one in Settings → Printer.")
-        return nil
+    let current = Settings.printerHost
+
+    if current.isEmpty {
+        guard scanners.count == 1 else {
+            log(scanners.isEmpty ? "No Brother scanners found on the network."
+                                 : "Found \(scanners.count) Brother scanners; choose one in Settings → Printer.")
+            return nil
+        }
+        let printer = scanners[0]
+        Settings.d.set(printer.host, forKey: Key.printerHost)
+        Settings.d.set(printer.name, forKey: Key.printerService)
+        log("Found the printer “\(printer.name)” at \(printer.host) and chose it.")
+        return printer.host
     }
-    guard match.host != Settings.d.string(forKey: Key.printerHost) || known != match.name else { return nil }
-    Settings.d.set(match.host, forKey: Key.printerHost)
-    Settings.d.set(match.name, forKey: Key.printerService)
-    log("Found the printer “\(match.name)” at \(match.host).")
-    return match.host
+
+    let others = scanners.filter { $0.host != current }
+    if let other = others.first, !reportedPrinters.contains(other.host) {
+        reportedPrinters.insert(other.host)
+        log("Can't reach the printer at \(current). Found “\(other.name)” at \(other.host); not switching without asking.")
+        notify(title: "Can't reach your printer",
+               body: "PushScan found “\(other.name)” at \(other.host). To use it, choose it in Settings → Printer.",
+               file: nil)
+    }
+    return nil
 }
 
 // MARK: - Staying registered

@@ -4,6 +4,7 @@
 // the MFC-J890DW accepts.
 
 import Foundation
+import ImageIO
 
 struct ScanError: Error, CustomStringConvertible { let description: String }
 
@@ -145,6 +146,17 @@ func snmpSet(ip: String, community: String, oid: String, value: String) -> Bool 
     return false
 }
 
+// MARK: - Which printer to trust
+
+/// The chosen printer's IP address, set each time PushScan registers with it. Messages on UDP 54925
+/// are only acted on when they come from this address, and scans only ever connect to it.
+enum TrustedPrinter {
+    private static let lock = NSLock()
+    private static var ip: String?
+    static var address: String? { lock.lock(); defer { lock.unlock() }; return ip }
+    static func set(_ new: String?) { lock.lock(); ip = new; lock.unlock() }
+}
+
 // MARK: - Registering for the printer's Scan button
 
 let listenPort: UInt16 = 54925
@@ -240,6 +252,92 @@ func findResolutionReply(_ b: [UInt8]) -> Range<Int>? {
     return nil
 }
 
+/// Limits on what's accepted from the scanner, well above anything a real scan needs.
+enum ScanLimits {
+    static let maxInches = 14.0                  // longest side of anything that can be scanned
+    static let maxPageBytes = 200 << 20          // a 600 dpi colour page is about 13 MB
+    static let maxPages = 100
+    static let maxTotalBytes = 1 << 30
+}
+
+/// Checks a page is a single JPEG no bigger than the area asked for, by reading only its header,
+/// before anything decodes it, and returns it rebuilt from only the parts needed to show the image.
+func checkScannedPage(_ data: Data, maxWidth: Int, maxHeight: Int) throws -> Data {
+    let bad = ScanError(description: "The printer sent a page that isn't a valid scan, so it wasn't saved.")
+    guard let clean = sanitisedJPEG([UInt8](data)).map({ Data($0) }),
+          let source = CGImageSourceCreateWithData(clean as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+          CGImageSourceGetType(source) as String? == "public.jpeg",
+          CGImageSourceGetCount(source) == 1,
+          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let w = properties[kCGImagePropertyPixelWidth] as? Int,
+          let h = properties[kCGImagePropertyPixelHeight] as? Int else { throw bad }
+    guard (1...maxWidth).contains(w), (1...maxHeight).contains(h) else {
+        log("Rejected a \(w)×\(h) page: larger than the \(maxWidth)×\(maxHeight) asked for.")
+        throw bad
+    }
+    if clean.count != data.count { log("Removed \((data.count - clean.count) / 1024) KB of extra data from a page.") }
+    return clean
+}
+
+/// A clean JPEG with a minimal Exif block holding just the orientation (1 upright, 3 upside down)
+/// and resolution, placed after the JFIF header. Nil if the JPEG isn't well formed.
+func jpegForSaving(_ jpeg: Data, orientation: UInt16, dpi: Int) -> Data? {
+    guard let clean = sanitisedJPEG([UInt8](jpeg)) else { return nil }
+    func u16(_ v: Int) -> [UInt8] { [UInt8(v >> 8 & 0xFF), UInt8(v & 0xFF)] }
+    func u32(_ v: Int) -> [UInt8] { u16(v >> 16) + u16(v & 0xFFFF) }
+    // Big-endian TIFF: header, one IFD with 4 entries, then the two resolution fractions.
+    var tiff: [UInt8] = Array("MM".utf8) + u16(42) + u32(8) + u16(4)
+    tiff += u16(0x0112) + u16(3) + u32(1) + u16(Int(orientation)) + u16(0)   // Orientation
+    tiff += u16(0x011A) + u16(5) + u32(1) + u32(62)                            // XResolution → offset 62
+    tiff += u16(0x011B) + u16(5) + u32(1) + u32(70)                            // YResolution → offset 70
+    tiff += u16(0x0128) + u16(3) + u32(1) + u16(2) + u16(0)                    // ResolutionUnit: inches
+    tiff += u32(0)                                                              // no next IFD
+    tiff += u32(dpi) + u32(1) + u32(dpi) + u32(1)
+    let body = Array("Exif".utf8) + [0, 0] + tiff
+    let app1: [UInt8] = [0xFF, 0xE1] + u16(body.count + 2) + body
+    // After SOI and the JFIF header (if there is one).
+    var at = 2
+    if clean.count > 6, clean[2] == 0xFF, clean[3] == 0xE0 { at = 4 + (Int(clean[4]) << 8 | Int(clean[5])) }
+    return Data(clean[..<at] + app1 + clean[at...])
+}
+
+/// Rebuilds a JPEG from just the segments needed to draw it (JFIF header with the resolution, quantisation
+/// and Huffman tables, frame and scan headers, the image data and the end marker), leaving out metadata,
+/// comments and anything after the end. Nil if it isn't a well-formed baseline or progressive JPEG.
+func sanitisedJPEG(_ d: [UInt8]) -> [UInt8]? {
+    guard d.count > 4, d[0] == 0xFF, d[1] == 0xD8 else { return nil }
+    let keep: Set<UInt8> = [0xE0, 0xDB, 0xC0, 0xC1, 0xC2, 0xC4, 0xDD, 0xDA]
+    var out: [UInt8] = [0xFF, 0xD8]
+    var i = 2
+    while i + 1 < d.count {
+        guard d[i] == 0xFF else { return nil }
+        let marker = d[i + 1]
+        if marker == 0xFF { i += 1; continue }                      // fill byte
+        if marker == 0xD9 { return out + [0xFF, 0xD9] }               // end of image: stop here
+        guard i + 4 <= d.count else { return nil }
+        let length = Int(d[i + 2]) << 8 | Int(d[i + 3])
+        guard length >= 2, i + 2 + length <= d.count else { return nil }
+        let end = i + 2 + length
+        if marker == 0xDA {
+            // Image data follows the scan header, up to the next marker that isn't byte stuffing
+            // (FF 00), a restart marker (FF D0–D7) or a fill byte.
+            var j = end
+            while j + 1 < d.count {
+                let next = d[j + 1]
+                if d[j] == 0xFF, next != 0x00, next != 0xFF, !(0xD0...0xD7).contains(next) { break }
+                j += 1
+            }
+            guard j + 1 < d.count else { return nil }
+            out += d[i..<j]
+            i = j
+            continue
+        }
+        if keep.contains(marker) { out += d[i..<end] }
+        i = end
+    }
+    return nil
+}
+
 struct ScanOptions {
     var dpi: Int
     var colour: Bool
@@ -287,6 +385,12 @@ func brotherScan(printerIP: String, options: ScanOptions, progress: ((Double) ->
     guard numbers.count >= 7 else { throw ScanError(description: "The printer sent an unexpected reply.") }
     let (dpiX, dpiY) = (numbers[0], numbers[1])
     var width = numbers[4], height = numbers[6]
+    // Don't trust the reply's numbers further than a real scanner could need.
+    guard (50...2400).contains(dpiX), (50...2400).contains(dpiY),
+          (1...Int(ScanLimits.maxInches * Double(dpiX))).contains(width),
+          (1...Int(ScanLimits.maxInches * Double(dpiY))).contains(height) else {
+        throw ScanError(description: "The printer sent an unexpected reply (\(numbers.prefix(7).map(String.init).joined(separator: ","))).")
+    }
     if let paper = options.paper {
         width = min(width, Int(paper.width * Double(dpiX)))
         height = min(height, Int(paper.height * Double(dpiY)))
@@ -306,6 +410,7 @@ func brotherScan(printerIP: String, options: ScanOptions, progress: ((Double) ->
     var pages: [Data] = []
     var page = Data()
     var inPage = false
+    var total = 0
     let ratioKey = "BytesPerPixel.\(options.colour ? "Colour" : "Grey").\(dpiX)"
     let ratio = UserDefaults.standard.double(forKey: ratioKey)
     let expected = Double(width * height) * (ratio > 0 ? ratio : (options.colour ? 0.35 : 0.15))
@@ -329,6 +434,9 @@ func brotherScan(printerIP: String, options: ScanOptions, progress: ((Double) ->
             page.append(contentsOf: conn.buffer[12..<12 + length])
             conn.buffer.removeFirst(12 + length)
             inPage = true
+            guard page.count <= ScanLimits.maxPageBytes else {
+                throw ScanError(description: "The printer sent far more data than a page needs, so the scan was stopped.")
+            }
             report()
         } else if id == 0x82 {
             // End of page. Its header is 10 or 12 bytes; take 10 when a new chunk or 0x80 follows at byte 10.
@@ -338,7 +446,12 @@ func brotherScan(printerIP: String, options: ScanOptions, progress: ((Double) ->
             let ten = b.count == 10 || b[10] == 0x80 || (b.count > 12 && (b[10] == 0x64 || b[10] == 0x82) && b[11] == 0x07 && b[12] == 0x00)
             conn.buffer.removeFirst(ten ? 10 : min(12, b.count))
             if !page.isEmpty {
-                pages.append(page)
+                let clean = try checkScannedPage(page, maxWidth: width + 64, maxHeight: height + 64)
+                pages.append(clean)
+                total += clean.count
+                guard pages.count <= ScanLimits.maxPages, total <= ScanLimits.maxTotalBytes else {
+                    throw ScanError(description: "The printer sent more pages than expected, so the scan was stopped.")
+                }
                 log("Got page \(pages.count) (\(page.count / 1024) KB).")
                 UserDefaults.standard.set(Double(page.count) / Double(width * height), forKey: ratioKey)
                 lastReported = -1
@@ -355,7 +468,9 @@ func brotherScan(printerIP: String, options: ScanOptions, progress: ((Double) ->
             throw ScanError(description: "The printer sent unexpected data.")
         }
     }
-    if !page.isEmpty { pages.append(page) }
+    if !page.isEmpty {
+        pages.append(try checkScannedPage(page, maxWidth: width + 64, maxHeight: height + 64))
+    }
     guard !pages.isEmpty else { throw ScanError(description: "The printer didn't send any pages.") }
     return (pages, dpiY)
 }

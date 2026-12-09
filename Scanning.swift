@@ -9,10 +9,35 @@ import FoundationModels
 #endif
 import UserNotifications
 
+private let logLock = NSLock()
+private var logWrites = 0
+let logFilePath = NSHomeDirectory() + "/Library/Logs/PushScan.log"
+
 func log(_ message: String) {
     let f = DateFormatter()
     f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+    logLock.lock()
     print("[\(f.string(from: Date()))] \(message)")
+    logWrites += 1
+    let check = logWrites % 100 == 0
+    logLock.unlock()
+    if check { rotateLogIfNeeded() }
+}
+
+/// Keeps the log under about 5 MB: when it's bigger, it becomes PushScan.old.log and a new one starts.
+func rotateLogIfNeeded(limit: Int = 5 << 20) {
+    guard isatty(STDOUT_FILENO) == 0,
+          let size = (try? FileManager.default.attributesOfItem(atPath: logFilePath))?[.size] as? Int,
+          size > limit else { return }
+    logLock.lock()
+    defer { logLock.unlock() }
+    fflush(stdout)
+    let old = NSHomeDirectory() + "/Library/Logs/PushScan.old.log"
+    try? FileManager.default.removeItem(atPath: old)
+    try? FileManager.default.moveItem(atPath: logFilePath, toPath: old)
+    freopen(logFilePath, "a", stdout)
+    freopen(logFilePath, "a", stderr)
+    setvbuf(stdout, nil, _IOLBF, 0)
 }
 
 // MARK: - Settings (UserDefaults domain local.pushscan.agent)
@@ -176,6 +201,7 @@ func register(force: Bool = false) {
             if let found = rediscoverPrinter() { host = found }
         }
         let problem = host.isEmpty ? "No printer chosen yet: use Find Printers in Settings." : registerWithPrinter(host: host, name: name)
+        if problem == nil { TrustedPrinter.set(resolveIPv4(host)) }
         let message = problem ?? "Registered \"\(name)\" with the printer at \(host)."
         if force || message != lastRegistrationMessage { log(message) }
         lastRegistrationMessage = message
@@ -332,18 +358,13 @@ func save(_ pages: [Data], dpi: Int, preset: Preset, button: String?) throws -> 
             try write(upsideDown ? rotated180(image) : image, to: url, type: "public.png", quality: nil, dpi: dpi)
         } else if smaller {
             try write(upsideDown ? rotated180(image) : image, to: url, type: "public.jpeg", quality: smallerQuality, dpi: dpi)
-        } else if upsideDown {
-            // Mark the JPEG as upside down (EXIF orientation 3) rather than re-compressing it.
-            guard let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil) else {
-                throw ScanError(description: "Couldn't create \(url.lastPathComponent).")
-            }
-            var error: Unmanaged<CFError>?
-            guard CGImageDestinationCopyImageSource(dest, source, [kCGImageDestinationOrientation: 3] as CFDictionary, &error) else {
-                let reason = error?.takeRetainedValue().localizedDescription ?? "unknown error"
-                throw ScanError(description: "Couldn't save \(url.lastPathComponent): \(reason)")
-            }
         } else {
-            try page.write(to: url)
+            // Write a rebuilt copy rather than the bytes received: only the image itself, with a
+            // small metadata block of our own for the orientation and resolution. No recompression.
+            guard let clean = jpegForSaving(page, orientation: upsideDown ? 3 : 1, dpi: dpi) else {
+                throw ScanError(description: "Couldn't save \(url.lastPathComponent): the scan isn't a valid JPEG.")
+            }
+            try clean.write(to: url)
         }
         first = first ?? url
     }

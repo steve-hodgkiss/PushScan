@@ -5,7 +5,7 @@
 // 2. Listens on UDP 54925 for the printer's "button pressed" message and echoes it back.
 // 3. Scans over Brother's own protocol (TCP 54921) and saves the result as set in Settings.
 //
-// Runs as a menu bar app (started at login by ~/Library/LaunchAgents/local.pushscan.agent.plist).
+// Runs as a menu bar app, started at login as a login item.
 // Settings live in the defaults domain local.pushscan.agent.
 //
 // Test modes:  PushScan --register        register once and exit
@@ -18,11 +18,11 @@ import SwiftUI
 
 // When opened from Finder (not a terminal), write output to ~/Library/Logs/PushScan.log.
 if isatty(STDOUT_FILENO) == 0 {
-    let logPath = NSHomeDirectory() + "/Library/Logs/PushScan.log"
-    freopen(logPath, "a", stdout)
-    freopen(logPath, "a", stderr)
+    freopen(logFilePath, "a", stdout)
+    freopen(logFilePath, "a", stderr)
 }
 setvbuf(stdout, nil, _IOLBF, 0)
+rotateLogIfNeeded()
 Settings.registerDefaults()
 
 let args = CommandLine.arguments
@@ -97,32 +97,60 @@ if let i = args.firstIndex(of: "--scan-now") {
 private var lastPress: (packet: [UInt8], time: Date)?
 private var lastHello: Date?
 
+/// When the printer starts up it announces itself ("IP=…;NODENAME=…"): it has forgotten every
+/// registration, so register again straight away rather than waiting for the next renewal. This is
+/// accepted from any address (the printer may have a new one), but all it does is register again
+/// with the printer chosen in Settings, at most once every 30 seconds.
+func handleHello(from sender: String) {
+    if let last = lastHello, Date().timeIntervalSince(last) < 30 { return }
+    lastHello = Date()
+    log("A printer at \(sender) has just started up; registering with the chosen printer again.")
+    for delay in [2.0, 10.0] {
+        DispatchQueue.global().asyncAfter(deadline: .now() + delay) { register(force: true) }
+    }
+}
+
+/// A message from the chosen printer (the listener has already checked the address).
 func handle(packet: [UInt8], from printerIP: String) {
     let text = show(packet)
-
-    // When the printer starts up it announces itself ("IP=…;NODENAME=…"): it has forgotten every
-    // registration, so register again straight away rather than waiting for the next renewal.
-    // Its network services can take a moment to be ready, so try twice.
-    if text.contains("NODENAME=") && !text.contains("BUTTON=SCAN") {
-        if let last = lastHello, Date().timeIntervalSince(last) < 30 { return }
-        lastHello = Date()
-        log("The printer has just started up; registering with it again.")
-        for delay in [2.0, 10.0] {
-            DispatchQueue.global().asyncAfter(deadline: .now() + delay) { register(force: true) }
-        }
+    if isHello(text) { handleHello(from: printerIP); return }
+    guard text.contains("BUTTON=SCAN") else { return }
+    // Only presses meant for this Mac.
+    guard text.contains("USER=\"\(Settings.displayName)\"") else {
+        log("Ignored a Scan button press for another computer.")
         return
     }
-
-    guard text.contains("BUTTON=SCAN") else { return }
     // The printer may send the same message more than once.
     if let last = lastPress, last.packet == packet, Date().timeIntervalSince(last.time) < 10 { return }
     lastPress = (packet, Date())
 
     var function = "FILE"
-    if let r = text.range(of: #"FUNC=([A-Z]+)"#, options: .regularExpression) {
+    if let r = text.range(of: #"FUNC=(FILE|IMAGE|OCR|EMAIL)"#, options: .regularExpression) {
         function = String(text[r].dropFirst(5))
     }
+    // Connect to the chosen printer only, never to whoever sent the message.
     startScan(Preset.forButton(function), button: function, printerIP: printerIP)
+}
+
+func isHello(_ text: String) -> Bool { text.contains("NODENAME=") && !text.contains("BUTTON=SCAN") }
+
+/// Counts messages from other devices and logs them at most once a minute, so a flood can't fill the log.
+enum IgnoredSenders {
+    private static let lock = NSLock()
+    private static var count = 0
+    private static var lastLogged = Date.distantPast
+
+    static func note(_ sender: String) {
+        lock.lock()
+        count += 1
+        guard Date().timeIntervalSince(lastLogged) >= 60 else { lock.unlock(); return }
+        let n = count
+        count = 0
+        lastLogged = Date()
+        lock.unlock()
+        log("Ignored \(n) message\(n == 1 ? "" : "s") on port \(listenPort) from other devices (latest from \(sender)). "
+            + "Only the printer at \(TrustedPrinter.address ?? "(not registered yet)") is trusted.")
+    }
 }
 
 /// Binds UDP 54925; false if another copy of PushScan already has it.
@@ -141,17 +169,25 @@ func startListener() -> Bool {
             let n = withUnsafeMutablePointer(to: &from) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &buf, buf.count, 0, $0, &fromLength) }
             }
-            guard n > 0 else { continue }
+            guard n > 0, from.sin_family == sa_family_t(AF_INET) else { continue }
             let packet = Array(buf[0..<n])
-            // Acknowledge by echoing the message back, as Brother's tool does.
-            _ = withUnsafePointer(to: &from) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { sendto(fd, packet, packet.count, 0, $0, fromLength) }
-            }
             var ipBuffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
             inet_ntop(AF_INET, &from.sin_addr, &ipBuffer, socklen_t(INET_ADDRSTRLEN))
             let senderIP = String(cString: ipBuffer)
-            log("Printer \(senderIP) says: \(show(packet))")
-            DispatchQueue.main.async { handle(packet: packet, from: senderIP) }
+            let text = show(packet)
+
+            if let printer = TrustedPrinter.address, senderIP == printer {
+                // Acknowledge by echoing the message back, as Brother's tool does: only to the printer.
+                _ = withUnsafePointer(to: &from) {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { sendto(fd, packet, packet.count, 0, $0, fromLength) }
+                }
+                log("Printer \(senderIP) says: \(text)")
+                DispatchQueue.main.async { handle(packet: packet, from: printer) }
+            } else if isHello(text) {
+                DispatchQueue.main.async { handleHello(from: senderIP) }
+            } else {
+                IgnoredSenders.note(senderIP)
+            }
         }
     }
     return true
