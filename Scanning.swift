@@ -4,6 +4,9 @@ import AppKit
 import CoreText
 import ImageIO
 import Vision
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
 import UserNotifications
 
 func log(_ message: String) {
@@ -30,7 +33,7 @@ enum Preset: String, CaseIterable, Identifiable {
 enum PresetKey {
     static let colour = "Colour", resolution = "Resolution", paper = "Paper", format = "Format"
     static let quality = "Quality", searchable = "Searchable", turnUpright = "TurnUpright"
-    static let folder = "Folder", prefix = "Prefix"
+    static let folder = "Folder", prefix = "Prefix", smartName = "SmartName"
 }
 
 /// Settings shared by both presets.
@@ -62,6 +65,7 @@ enum Settings {
             doc.key(PresetKey.turnUpright): true,
             doc.key(PresetKey.folder): "~/Documents/Scans",
             doc.key(PresetKey.prefix): "Scan",
+            doc.key(PresetKey.smartName): true,
 
             photo.key(PresetKey.colour): true,
             photo.key(PresetKey.resolution): 600,
@@ -262,12 +266,26 @@ func save(_ pages: [Data], dpi: Int, preset: Preset, button: String?) throws -> 
     let smaller = Settings.smaller(preset)
     let searchable = format == "pdf" && (button == "OCR" || Settings.flag(preset, PresetKey.searchable))
     let turnUpright = Settings.flag(preset, PresetKey.turnUpright)
-    let prefix = Settings.prefix(preset)
+    var prefix = Settings.prefix(preset)
+
+    // Name documents from what's on the first page, using Apple's on-device model.
+    var firstPageText: RecognisedText?
+    if format == "pdf" && Settings.flag(preset, PresetKey.smartName),
+       let source = CGImageSourceCreateWithData(pages[0] as CFData, nil),
+       let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+        onMain { $0.status = "Reading the document…" }
+        let text = recogniseText(in: image)
+        firstPageText = text
+        if let name = suggestName(for: text.lines.map(\.text).joined(separator: "\n")) {
+            log("Named it “\(name)” from its contents.")
+            prefix = name
+        }
+    }
     let base = Settings.d.bool(forKey: Key.addDate) ? "\(prefix) \(timestamp())" : prefix
 
     if format == "pdf" {
         return try savePDF(pages, dpi: dpi, searchable: searchable, turnUpright: turnUpright, smaller: smaller,
-                           to: freshURL(folder, base, "pdf"))
+                           firstPageText: firstPageText, to: freshURL(folder, base, "pdf"))
     }
 
     var first: URL?
@@ -336,7 +354,8 @@ private func rotated180(_ image: CGImage) -> CGImage {
 /// Quartz embeds the JPEG data as-is, so "As scanned" adds no extra compression.
 /// When searchable, each page gets an invisible text layer from Vision's text recognition.
 /// Pages scanned upside down are turned the right way up (always when searchable).
-private func savePDF(_ pages: [Data], dpi: Int, searchable: Bool, turnUpright: Bool, smaller: Bool, to url: URL) throws -> URL {
+private func savePDF(_ pages: [Data], dpi: Int, searchable: Bool, turnUpright: Bool, smaller: Bool,
+                     firstPageText: RecognisedText? = nil, to url: URL) throws -> URL {
     guard let context = CGContext(url as CFURL, mediaBox: nil, nil) else {
         throw ScanError(description: "Couldn't create \(url.lastPathComponent).")
     }
@@ -347,7 +366,7 @@ private func savePDF(_ pages: [Data], dpi: Int, searchable: Bool, turnUpright: B
               let scanned = CGImageSourceCreateImageAtIndex(source, 0, nil) else { continue }
         var box = CGRect(x: 0, y: 0, width: CGFloat(scanned.width) * 72 / CGFloat(dpi),
                          height: CGFloat(scanned.height) * 72 / CGFloat(dpi))
-        let text = searchable ? recogniseText(in: scanned) : nil
+        let text = searchable ? (drawn == 0 ? firstPageText : nil) ?? recogniseText(in: scanned) : nil
         let upsideDown = text?.upsideDown ?? (turnUpright && isUpsideDown(scanned))
         let image = smaller ? recompressed(scanned) : scanned
         context.beginPage(mediaBox: &box)
@@ -368,6 +387,57 @@ private func savePDF(_ pages: [Data], dpi: Int, searchable: Bool, turnUpright: B
         throw ScanError(description: "Couldn't read the scanned pages.")
     }
     return url
+}
+
+// MARK: - Naming from the contents
+
+/// A short name such as "zooplus Order" for a document's text, from Apple's on-device model
+/// (macOS 26 with Apple Intelligence). Nil when there's too little text or the model isn't available.
+func suggestName(for text: String) -> String? {
+    let text = String(text.prefix(2000))
+    guard text.split(whereSeparator: \.isWhitespace).count >= 5 else { return nil }
+    #if canImport(FoundationModels)
+    guard #available(macOS 26, *) else { return nil }
+    guard case .available = SystemLanguageModel.default.availability else {
+        log("Can't name the scan from its contents: Apple Intelligence isn't available.")
+        return nil
+    }
+    let instructions = """
+        You name scanned letters and documents. Reply with only a short file name of 2 to 6 words: \
+        who it's from, then what it is. Examples: "zooplus Order", "HMRC Tax Code Notice", \
+        "Thames Water Bill", "Dr Patel Appointment Letter". Use the organisation's name as written. \
+        No dates, no quotes, no punctuation except hyphens, no file extension.
+        """
+    for attempt in 1...2 {
+        let done = DispatchSemaphore(value: 0)
+        var reply: String?
+        var failure: Error?
+        Task.detached {
+            do {
+                let session = LanguageModelSession(instructions: instructions)
+                reply = try await session.respond(to: "Document text:\n\(text)").content
+            } catch { failure = error }
+            done.signal()
+        }
+        if done.wait(timeout: .now() + 30) == .timedOut {
+            log("Naming the scan took too long; using the usual name.")
+            return nil
+        }
+        if let reply, let name = cleanName(reply) { return name }
+        if let failure { log("Couldn't name the scan (attempt \(attempt)): \(failure.localizedDescription)") }
+    }
+    #endif
+    return nil
+}
+
+/// Makes a model reply safe and tidy as a file name.
+private func cleanName(_ reply: String) -> String? {
+    let firstLine = reply.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+    let allowed = CharacterSet.alphanumerics.union(.whitespaces).union(CharacterSet(charactersIn: "-&'"))
+    let cleaned = String(firstLine.unicodeScalars.filter { allowed.contains($0) })
+        .split(separator: " ").prefix(8).joined(separator: " ")
+        .trimmingCharacters(in: CharacterSet(charactersIn: " -'"))
+    return cleaned.count >= 3 ? String(cleaned.prefix(60)) : nil
 }
 
 // MARK: - Text recognition (OCR)

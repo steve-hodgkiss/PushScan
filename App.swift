@@ -277,6 +277,7 @@ struct PresetSettings: View {
     @AppStorage private var turnUpright: Bool
     @AppStorage private var folder: String
     @AppStorage private var prefix: String
+    @AppStorage private var smartName: Bool
     @AppStorage(Key.addDate) private var addDate = true
 
     init(preset: Preset) {
@@ -291,6 +292,7 @@ struct PresetSettings: View {
         _turnUpright = AppStorage(wrappedValue: doc, preset.key(PresetKey.turnUpright))
         _folder = AppStorage(wrappedValue: "~/Documents/Scans", preset.key(PresetKey.folder))
         _prefix = AppStorage(wrappedValue: preset.rawValue, preset.key(PresetKey.prefix))
+        _smartName = AppStorage(wrappedValue: doc, preset.key(PresetKey.smartName))
     }
 
     @ObservedObject private var state = AppState.shared
@@ -375,7 +377,13 @@ struct PresetSettings: View {
                         Button("Choose…", action: chooseFolder)
                     }
                 }
-                TextField("File name", text: $prefix)
+                if preset == .document {
+                    Toggle(isOn: $smartName) {
+                        Text("Name it from the contents")
+                        Text("Uses Apple Intelligence on this Mac to name it after who it's from and what it is, such as “zooplus Order”.")
+                    }
+                }
+                TextField(preset == .document && smartName ? "Otherwise name it" : "File name", text: $prefix)
                 LabeledContent("Example") {
                     Text(exampleName).foregroundStyle(.secondary)
                 }
@@ -385,7 +393,8 @@ struct PresetSettings: View {
     }
 
     private var exampleName: String {
-        let name = prefix.trimmingCharacters(in: .whitespaces).isEmpty ? preset.rawValue : prefix
+        let name = preset == .document && smartName ? "zooplus Order"
+            : prefix.trimmingCharacters(in: .whitespaces).isEmpty ? preset.rawValue : prefix
         let ext = preset == .document ? "pdf" : (format == "png" ? "png" : "jpg")
         return (addDate ? "\(name) \(timestamp())" : name) + "." + ext
     }
