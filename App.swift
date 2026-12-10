@@ -126,7 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     }
 
     @objc func openLast() {
-        if let url = AppState.shared.lastScan { NSWorkspace.shared.open(url) }
+        if let url = AppState.shared.lastScan { openScan(url) }
     }
 
     @objc func reconnect() { register(force: true) }
@@ -168,7 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         if let path = response.notification.request.content.userInfo["path"] as? String {
-            NSWorkspace.shared.open(URL(fileURLWithPath: path))
+            DispatchQueue.main.async { openScan(URL(fileURLWithPath: path)) }
         }
         completionHandler()
     }
@@ -649,5 +649,27 @@ struct LoginItemToggle: View {
                 Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
             }
         }
+    }
+}
+
+/// Opens a saved scan, or explains that it's gone (deleted, moved or renamed) and offers its folder.
+func openScan(_ url: URL) {
+    if FileManager.default.fileExists(atPath: url.path) {
+        NSWorkspace.shared.open(url)
+        return
+    }
+    log("Couldn't open \(url.lastPathComponent): it's no longer in \(displayPath(url.deletingLastPathComponent().path)).")
+    if AppState.shared.lastScan == url { AppState.shared.lastScan = nil }
+    let folder = url.deletingLastPathComponent()
+    let alert = NSAlert()
+    alert.alertStyle = .warning
+    alert.messageText = "“\(url.lastPathComponent)” can’t be found"
+    alert.informativeText = "It may have been deleted, moved or renamed since it was scanned."
+    alert.addButton(withTitle: "OK")
+    let folderExists = FileManager.default.fileExists(atPath: folder.path)
+    if folderExists { alert.addButton(withTitle: "Open Folder") }
+    NSApp.activate(ignoringOtherApps: true)
+    if alert.runModal() == .alertSecondButtonReturn, folderExists {
+        NSWorkspace.shared.open(folder)
     }
 }
