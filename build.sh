@@ -7,7 +7,7 @@ BUILD=~/Library/Caches/PushScan-build
 mkdir -p "$BUILD"
 APP="$BUILD/PushScan.app"
 rm -rf "$APP" && mkdir -p "$APP/Contents/MacOS"
-SOURCES=(main.swift Printer.swift Scanning.swift Discovery.swift AutoSize.swift App.swift)
+SOURCES=(main.swift Printer.swift Scanning.swift Discovery.swift AutoSize.swift Folders.swift App.swift)
 swiftc -O -target arm64-apple-macos13 $SOURCES -o "$APP/Contents/MacOS/PushScan"
 # Icon: render once, then build the .icns from it.
 [ -f icon-1024.png ] || swift make-icon.swift icon-1024.png
@@ -27,8 +27,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>PushScan</string>
   <key>CFBundleIconFile</key><string>PushScan</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.7</string>
-  <key>CFBundleVersion</key><string>12</string>
+  <key>CFBundleShortVersionString</key><string>1.8</string>
+  <key>CFBundleVersion</key><string>13</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>LSRequiresNativeExecution</key><true/>
@@ -41,5 +41,21 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
-codesign --force --sign - "$APP"
+# The first time the sandboxed app runs, macOS moves its settings and log into its container.
+cat > "$APP/Contents/Resources/container-migration.plist" <<'MIGRATE'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Move</key>
+  <array>
+    <string>${Library}/Preferences/local.pushscan.agent.plist</string>
+    <string>${Library}/Logs/PushScan.log</string>
+    <string>${Library}/Logs/PushScan.old.log</string>
+  </array>
+</dict>
+</plist>
+MIGRATE
+# Hardened Runtime (--options runtime) and the App Sandbox (PushScan.entitlements).
+codesign --force --sign - --options runtime --entitlements PushScan.entitlements "$APP"
 echo "Built $APP"

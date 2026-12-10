@@ -453,7 +453,12 @@ func brotherScan(printerIP: String, options: ScanOptions, progress: ((Double) ->
                     throw ScanError(description: "The printer sent more pages than expected, so the scan was stopped.")
                 }
                 log("Got page \(pages.count) (\(page.count / 1024) KB).")
-                UserDefaults.standard.set(Double(page.count) / Double(width * height), forKey: ratioKey)
+                // Learn the bytes per pixel for next time's progress estimate, ignoring pages that are
+                // nearly empty or implausibly dense, and blending with what was learnt before.
+                let measured = Double(clean.count) / Double(width * height)
+                if (0.05...1.5).contains(measured) {
+                    UserDefaults.standard.set(ratio > 0 ? (ratio + measured) / 2 : measured, forKey: ratioKey)
+                }
                 lastReported = -1
                 progress?(0)
             }

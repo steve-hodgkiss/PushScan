@@ -31,7 +31,11 @@ break code signing.
 | `main.swift` | Entry point, button listener, command-line test flags |
 | `Printer.swift` | SNMP registration and the Brother scan protocol |
 | `Scanning.swift` | Settings, presets, saving, OCR, upright detection |
+| `Discovery.swift` | Bonjour printer discovery; staying registered across sleep and network changes |
+| `AutoSize.swift` | Auto-detect size: finding the edges of what's on the glass |
+| `Folders.swift` | Scan folder access in the sandbox (bookmarks, permission prompt) |
 | `App.swift` | Menu bar item and Settings window |
+| `PushScan.entitlements` | App Sandbox entitlements |
 | `make-icon.swift` | Draws `icon-1024.png` |
 
 ## Security
@@ -52,6 +56,15 @@ connections to the printer (SNMP 161, TCP 54921). It has no listening TCP ports.
 - Once a printer has been chosen, Bonjour discovery never switches to another one by itself.
 - File names suggested from a document's text are limited to letters, numbers, spaces, `-`, `&`
   and `'`, at most 60 characters.
+
+- Runs in the **App Sandbox** with the **Hardened Runtime**: it can reach the network, its own
+  container and the scan folders chosen in its Open panel (remembered with security-scoped
+  bookmarks, asked for once per Mac), and nothing else in the user's account.
+
+Settings and the log live in the app's container:
+`~/Library/Containers/local.pushscan.agent/Data/Library/` (`Preferences/local.pushscan.agent.plist`,
+`Logs/PushScan.log`; the menu has Open Log). Earlier versions' settings and log move there on the
+first run (`container-migration.plist`).
 
 Brother's protocol itself has no encryption or authentication: scans cross the network as plain
 data, and registration uses the printer's fixed SNMP community.

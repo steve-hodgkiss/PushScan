@@ -24,6 +24,7 @@ if isatty(STDOUT_FILENO) == 0 {
 setvbuf(stdout, nil, _IOLBF, 0)
 rotateLogIfNeeded()
 Settings.registerDefaults()
+FolderAccess.restore()
 
 let args = CommandLine.arguments
 if args.contains("--register") {

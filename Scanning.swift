@@ -132,9 +132,9 @@ enum Settings {
         return String(raw.filter { $0 != ";" && $0 != "\"" && $0 != "=" }.prefix(15))
     }
 
+    /// The preset's scan folder. "~" means the real home folder, not the app's container.
     static func folder(_ p: Preset) -> URL {
-        URL(fileURLWithPath: ((nonEmpty(d.string(forKey: p.key(PresetKey.folder)))
-            ?? "~/Documents/Scans") as NSString).expandingTildeInPath)
+        URL(fileURLWithPath: expandHome(nonEmpty(d.string(forKey: p.key(PresetKey.folder))) ?? "~/Documents/Scans"))
     }
     static func prefix(_ p: Preset) -> String {
         let raw = nonEmpty(d.string(forKey: p.key(PresetKey.prefix))) ?? p.rawValue
@@ -318,6 +318,11 @@ private let smallerQuality = 0.6
 /// Saves the pages with the preset's settings. OCR always makes a searchable PDF.
 func save(_ pages: [Data], dpi: Int, preset: Preset, button: String?) throws -> URL {
     let folder = Settings.folder(preset)
+    guard FolderAccess.canWrite(preset) else {
+        DispatchQueue.main.async { FolderAccess.askIfNeeded() }
+        throw ScanError(description: "PushScan isn't allowed to save in \(displayPath(folder.path)) yet. "
+                        + "Choose the folder in Settings → \(preset.rawValue), then scan again.")
+    }
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let format = Settings.format(preset)
     let smaller = Settings.smaller(preset)
@@ -580,10 +585,11 @@ private func drawInvisibleText(_ lines: [(text: String, box: CGRect)], in page: 
 private func afterScan(_ url: URL, button: String?, pages: Int) {
     DispatchQueue.main.async {
         if button == "EMAIL" {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-            p.arguments = ["-a", "Mail", url.path]
-            try? p.run()
+            // A new message in the default mail app with the scan attached (works in the sandbox).
+            if let service = NSSharingService(named: .composeEmail) {
+                service.subject = url.deletingPathExtension().lastPathComponent
+                service.perform(withItems: [url])
+            }
         } else {
             switch Settings.d.string(forKey: Key.afterScan) {
             case "open": NSWorkspace.shared.open(url)

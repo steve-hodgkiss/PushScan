@@ -15,6 +15,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private var lastPrinterSettings = ""
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // In the sandbox, PushScan needs the user to choose each scan folder once.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { FolderAccess.askIfNeeded() }
+
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = menuBarIcon(progress: nil)
         let menu = NSMenu()
@@ -95,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             menu.addItem(open)
         }
         menu.addItem(.separator())
+        menu.addItem(item("Open Log", #selector(openLog)))
         menu.addItem(item("Settings…", #selector(showSettings), key: ","))
         menu.addItem(item("Quit PushScan", #selector(quit), key: "q"))
     }
@@ -126,6 +130,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     }
 
     @objc func reconnect() { register(force: true) }
+
+    @objc func openLog() { NSWorkspace.shared.open(URL(fileURLWithPath: logFilePath)) }
 
     @objc func quit() { NSApp.terminate(nil) }
 
@@ -436,20 +442,11 @@ struct PresetSettings: View {
     }
 
     private func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.canCreateDirectories = true
-        panel.prompt = "Choose"
-        panel.directoryURL = Settings.folder(preset)
-        if panel.runModal() == .OK, let url = panel.url {
+        if let url = FolderAccess.chooseFolder(startingAt: Settings.folder(preset)) {
+            FolderAccess.grant(url, for: [preset])
             folder = displayPath(url.path)
         }
     }
-}
-
-func displayPath(_ path: String) -> String {
-    (path as NSString).expandingTildeInPath.replacingOccurrences(of: NSHomeDirectory(), with: "~")
 }
 
 /// Settings shared by both presets.
