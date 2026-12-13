@@ -34,3 +34,9 @@ The sandbox applies here too: test images and output folders must be inside
 
 There is no automated test suite. Test changes to the protocol code with a real printer, and say which
 model you used.
+
+## Checks on GitHub
+
+- **Build** compiles and packages the app on every pull request, and checks its signature and sandbox.
+- **CodeQL** scans the Swift code for security bugs on every pull request and weekly.
+- **Dependabot** updates the GitHub Actions these use.
