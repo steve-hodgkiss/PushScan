@@ -39,6 +39,5 @@ text on it.
 
 ## macOS won't open the app
 
-This happens if PushScan was built on a different Mac, because Apple hasn't checked it. If you trust
-where it came from, try to open it once, then go to Privacy & Security in System Settings and click
-Open Anyway.
+Apple hasn't checked PushScan, so macOS blocks it the first time. If you trust where you got it from,
+try to open it once, then go to Privacy & Security in System Settings and click Open Anyway.

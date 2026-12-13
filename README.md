@@ -22,16 +22,15 @@ macOS 26 or later.
 
 ## Installing
 
-There's no download yet, so you'll have to build it yourself. It doesn't take long. You need the
-command line tools for Xcode 26 or later (run `xcode-select --install` if you haven't got them), then:
+Download the DMG from the [latest release](https://github.com/steve-hodgkiss/PushScan/releases/latest),
+open it and drag PushScan onto the Applications folder.
 
-```bash
-git clone https://github.com/steve-hodgkiss/PushScan.git
-cd PushScan
-./build.sh
-ditto ~/Library/Caches/PushScan-build/PushScan.app /Applications/PushScan.app
-open /Applications/PushScan.app
-```
+The first time you open it, macOS will say it can't check PushScan for malware. That's because I
+haven't paid for an Apple developer account, which Apple requires before it will check an app. Click
+Done, open System Settings, go to Privacy & Security, scroll down and click Open Anyway. You only have
+to do this once.
+
+If you'd rather not, you can [build it yourself](docs/development.md) instead.
 
 The first time it runs, macOS asks whether PushScan can find devices on your network. Say yes, or it
 won't be able to see the printer. PushScan then asks where to save scans, and suggests
