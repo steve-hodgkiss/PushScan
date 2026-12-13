@@ -1,25 +1,40 @@
-# Development
+# Building and changing PushScan
 
-PushScan is plain Swift compiled with `swiftc`. There is no Xcode project and there are no package
-dependencies.
+It's plain Swift, compiled with `swiftc`. There's no Xcode project and nothing else to install.
 
 ```bash
 ./build.sh       # builds ~/Library/Caches/PushScan-build/PushScan.app
-./make-dmg.sh    # also packages it as PushScan-<version>.dmg
+./make-dmg.sh    # builds it and packages it as PushScan-<version>.dmg
 ```
 
-The app is built outside the source folder because iCloud Drive adds file attributes that break code
-signing. The version number is in the Info.plist section of `build.sh`.
+The app is built in Caches because iCloud Drive adds attributes to files that break code signing. The
+version number is in `build.sh`, in the Info.plist section.
+
+## What's in each file
+
+| File | |
+| --- | --- |
+| `main.swift` | Starts the app, listens for the Scan button, handles the test options |
+| `Printer.swift` | Talks to the printer and checks what it sends |
+| `Scanning.swift` | Settings, saving, text recognition and naming |
+| `Discovery.swift` | Finds printers and keeps the Mac on the printer's list |
+| `AutoSize.swift` | Works out the paper size |
+| `Folders.swift` | Permission to save in the folders you've chosen |
+| `App.swift` | The menu and the Settings window |
+| `PushScan.entitlements` | What the sandbox allows |
+| `make-icon.swift` | Draws the icon |
 
 ## Signing
 
-Builds are ad-hoc signed, with the Hardened Runtime and the sandbox entitlements in
-`PushScan.entitlements`. That is enough on the Mac that built it. On other Macs, macOS asks for
-confirmation in Privacy & Security, because the app isn't notarised.
+The app is signed ad hoc, so you don't need an Apple developer account to build it. It'll run on the Mac
+you built it on. Any other Mac will warn you about it the first time, because it isn't notarised.
 
-## Command-line tests
+## Testing
 
-Run these with the executable inside the app, `PushScan.app/Contents/MacOS/PushScan`.
+There aren't any automated tests. If you change how it talks to the printer, try it with a real one and
+say which model you used.
+
+The executable, `PushScan.app/Contents/MacOS/PushScan`, has a few options that help:
 
 | Option | What it does |
 | --- | --- |
@@ -29,14 +44,11 @@ Run these with the executable inside the app, `PushScan.app/Contents/MacOS/PushS
 | `--ocr-test <image>` | Times text recognition |
 | `--render-settings <folder>` | Draws each Settings tab to a PNG |
 
-The sandbox applies here too: test images and output folders must be inside
+The sandbox still applies, so any files you use with these have to be inside
 `~/Library/Containers/local.pushscan.agent/Data`.
-
-There is no automated test suite. Test changes to the protocol code with a real printer, and say which
-model you used.
 
 ## Checks on GitHub
 
-- **Build** compiles and packages the app on every pull request, and checks its signature and sandbox.
-- **CodeQL** scans the Swift code for security bugs on every pull request and weekly.
-- **Dependabot** updates the GitHub Actions these use.
+Every pull request is built on GitHub, which also checks the signature and sandbox. CodeQL looks through
+the Swift code for security bugs, on pull requests and once a week. Dependabot keeps the GitHub Actions
+behind all this up to date.

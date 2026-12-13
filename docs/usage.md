@@ -1,46 +1,54 @@
 # Using PushScan
 
-## Presets
+## Documents and photos
 
-| | Document | Photo |
+PushScan has two sets of scan settings, one for documents and one for photos. Image on the printer
+uses the photo settings. File, OCR and Email use the document ones.
+
+To begin with, they're set up like this:
+
+| | Documents | Photos |
 | --- | --- | --- |
-| Printer buttons | File, OCR, Email | Image |
-| Saved as | PDF | JPEG or PNG |
-| Default resolution | 300 dpi | 600 dpi |
-| Default size | Auto-detect | Auto-detect |
-| Searchable text | On | No |
-| Named from its contents | On | No |
+| Saved as | PDF | JPEG (or PNG) |
+| Resolution | 300 dpi | 600 dpi |
+| Size | Auto-detect | Auto-detect |
+| Searchable text | Yes | No |
+| Named from the contents | Yes | No |
 
-Each preset has its own tab in Settings, where you can change these as well as colour or greyscale,
-quality and the folder to save in.
+You can change these in Settings, along with colour or greyscale, the quality and where scans are
+saved. Documents are always PDFs.
 
-The **Email** button also starts a new message with the scan attached.
+If you press Email on the printer, PushScan saves the scan and then starts a new email with it
+attached.
 
-## Size
+## Paper size
 
-**Auto-detect** scans the whole glass and crops to what's on it. Documents are snapped to a standard
-paper size; photos are cropped to their own edges. If no edges are found, the whole glass is kept.
-If the crop is wrong, pick a fixed size instead.
+Auto-detect scans the whole glass and crops to whatever is on it. Documents are rounded to the nearest
+standard paper size, and photos are cropped to their edges. If PushScan can't find any edges, it
+keeps the whole glass.
+
+It won't get it right every time. If it keeps cropping something badly, choose a fixed size.
 
 ## File names
 
-With **Name it from the contents** on, PushScan reads the first page and Apple's on-device model
-suggests a short name. Nothing is sent to a server. If that isn't available, the scan uses the file
-name set in Settings. **Add the date and time to file names** is on the General tab.
+With "Name it from the contents" switched on, PushScan reads the first page and comes up with a short
+name using the language model built into macOS. This all happens on your Mac. If the model isn't
+available, you get the ordinary file name from Settings.
 
-## Folders
+To add the date and time to every file name, use the setting on the General tab.
 
-PushScan runs in the macOS App Sandbox, so it can only save in folders you choose. Use **Choose…** on
-the Document or Photo tab to change one. Both presets start with `~/Documents/Scans`.
+## Changing the folder
 
-## Other settings
+Use the Choose… button on the Document or Photo tab. You can't type a path in, because macOS only lets
+PushScan save to folders you've picked yourself.
 
-- **General:** what happens after a scan, notifications, start at login, and the menu bar icon. If you
-  hide the icon, open PushScan from Applications to get Settings back.
-- **Printer:** the name shown on the printer (up to 15 characters), the printer's address, and
-  Find Printers.
+## Hiding the menu bar icon
 
-## Uninstalling
+You can switch the icon off on the General tab and PushScan will carry on working. To get back to
+Settings, open PushScan from your Applications folder.
 
-Quit PushScan, then move it from Applications to the Trash. To remove its settings and log too, delete
-`~/Library/Containers/local.pushscan.agent`. Your scans are not touched.
+## Removing PushScan
+
+Quit it from the menu and drag it from Applications to the Bin. Its settings and log are in
+`~/Library/Containers/local.pushscan.agent`, which you can delete as well. Your scans stay where they
+are.

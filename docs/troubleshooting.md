@@ -1,42 +1,44 @@
 # Troubleshooting
 
-Start with the log: **PushScan menu → Open Log**. It records each registration, button press and scan.
+It's worth looking at the log first. Choose Open Log from the PushScan menu. Every registration, button
+press and scan is in there, usually with a reason if something failed.
 
-> The log contains scan file names (which can describe the document), folder paths, your Mac's name
-> and local network addresses. Remove anything private before posting it in an issue.
+## My Mac isn't listed on the printer
 
-## The Mac isn't listed on the printer
+Open Settings, go to the Printer tab and click Reconnect. If that doesn't do it:
 
-1. Click **Reconnect** in Settings → Printer. (The menu also has **Reconnect to Printer** while PushScan
-   isn't connected.)
-2. Check **System Settings → Privacy & Security → Local Network** and turn PushScan on.
-3. In Settings → Printer, click **Find Printers** and choose yours.
-4. Check that the Mac and printer are on the same network. Guest Wi-Fi often blocks devices from
-   seeing each other.
+- Check PushScan is switched on in System Settings, under Privacy & Security > Local Network.
+- Click Find Printers and choose yours from the list.
+- Make sure the Mac and the printer are on the same network. Guest Wi-Fi often stops devices seeing
+  each other.
 
-PushScan renews its registration every 2 minutes, and again after sleep, a network change or the
-printer restarting.
+PushScan signs in to the printer again every two minutes, and whenever the Mac wakes up, the network
+changes or the printer is switched on.
 
-## The Mac is listed, but pressing Scan does nothing
+## My Mac is listed, but nothing happens when I press Scan
 
-- If the macOS firewall is on, allow incoming connections for PushScan in
-  **System Settings → Network → Firewall → Options**.
-- "Ignored … from other devices" in the log means the message didn't come from the chosen printer's
-  address. Choose the printer again in Settings → Printer.
+The macOS firewall may be blocking it. Look in System Settings, under Network > Firewall > Options,
+and allow incoming connections for PushScan.
 
-## PushScan isn't allowed to save in a folder
+If the log says it ignored messages from other devices, the printer's address has probably changed.
+Choose the printer again on the Printer tab.
 
-Choose the folder again with **Choose…** in Settings, then scan again.
+## It says it isn't allowed to save
 
-## The scan is cropped wrongly
+Pick the folder again with the Choose… button in Settings, then scan again.
 
-Auto-detect relies on the faint shadow at the paper's edge. Choose a fixed size or **Whole glass**.
+## The scan is cropped in the wrong place
 
-## Scans aren't named from their contents
+Auto-detect looks for the faint shadow along the edge of the paper, and sometimes there isn't much of
+one. Choose a fixed size, or Whole glass.
 
-This needs macOS 26 or later with Apple Intelligence turned on, and a page with readable text.
+## Documents aren't being named from their contents
 
-## macOS won't open PushScan
+You need macOS 26 or later with Apple Intelligence switched on, and the page has to have some readable
+text on it.
 
-A copy built on another Mac isn't notarised by Apple. Try to open it once, then go to
-**System Settings → Privacy & Security** and click **Open Anyway**. Only do this for a copy you trust.
+## macOS won't open the app
+
+This happens if PushScan was built on a different Mac, because Apple hasn't checked it. If you trust
+where it came from, try to open it once, then go to Privacy & Security in System Settings and click
+Open Anyway.
