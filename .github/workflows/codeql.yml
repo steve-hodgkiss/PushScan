@@ -9,8 +9,12 @@ on:
   schedule:
     - cron: "23 5 * * 1"
   workflow_dispatch:
+  # These two only run when this file changes, to check it still works.
   pull_request:
-    paths: [.github/workflows/codeql.yml]   # only to test changes to this file
+    paths: [.github/workflows/codeql.yml]
+  push:
+    branches: [main]
+    paths: [.github/workflows/codeql.yml]
 
 permissions:
   contents: read
