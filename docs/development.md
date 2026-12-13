@@ -49,6 +49,5 @@ The sandbox still applies, so any files you use with these have to be inside
 
 ## Checks on GitHub
 
-Every pull request is built on GitHub, which also checks the signature and sandbox. CodeQL looks through
-the Swift code for security bugs, on pull requests and once a week. Dependabot keeps the GitHub Actions
-behind all this up to date.
+Every pull request is built on GitHub, which also checks the signature and sandbox. Dependabot keeps
+the GitHub Actions this uses up to date.
