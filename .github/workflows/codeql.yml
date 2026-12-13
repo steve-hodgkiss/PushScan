@@ -18,7 +18,7 @@ jobs:
     name: Analyse Swift
     if: ${{ !github.event.repository.private }}
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 40
     permissions:
       contents: read
       security-events: write
@@ -30,7 +30,13 @@ jobs:
         with:
           languages: swift
           build-mode: manual
-      - run: ./build.sh
+      # CodeQL only needs to see the code compiled. build.sh also optimises it, draws the icons and
+      # signs the app, and the first scan got stuck there.
+      - name: Compile without optimising
+        timeout-minutes: 15
+        run: |
+          swiftc -Onone -target arm64-apple-macos13 \
+            $(ls *.swift | grep -v '^make-icon') -o "$RUNNER_TEMP/PushScan"
       - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: /language:swift
