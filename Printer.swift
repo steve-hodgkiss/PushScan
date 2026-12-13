@@ -96,7 +96,10 @@ enum BER {
             let tag = bytes[i]; i += 1
             var len = Int(bytes[i]); i += 1
             if len & 0x80 != 0 {
+                // Every reply fits in one UDP packet, so more than two length bytes is malformed
+                // (and could overflow Int).
                 let n = len & 0x7f
+                guard (1...2).contains(n) else { return nil }
                 len = 0
                 for _ in 0..<n { guard i < bytes.count else { return nil }; len = len << 8 | Int(bytes[i]); i += 1 }
             }

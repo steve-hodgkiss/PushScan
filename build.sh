@@ -27,8 +27,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>PushScan</string>
   <key>CFBundleIconFile</key><string>PushScan</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.8.1</string>
-  <key>CFBundleVersion</key><string>14</string>
+  <key>CFBundleShortVersionString</key><string>1.8.2</string>
+  <key>CFBundleVersion</key><string>15</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>LSRequiresNativeExecution</key><true/>
@@ -41,6 +41,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+# The licences have to travel with the app.
+cp LICENSE THIRD-PARTY-NOTICES.md "$APP/Contents/Resources/"
 # The first time the sandboxed app runs, macOS moves its settings and log into its container.
 cat > "$APP/Contents/Resources/container-migration.plist" <<'MIGRATE'
 <?xml version="1.0" encoding="UTF-8"?>
