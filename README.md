@@ -54,6 +54,23 @@ On first launch:
 - [How it talks to the printer](docs/protocol.md): the Brother protocol
 - [Development](docs/development.md): building, packaging and testing
 
+## Reporting bugs
+
+First see [Troubleshooting](docs/troubleshooting.md), then
+[check whether it's already reported](https://github.com/steve-hodgkiss/PushScan/issues). If not,
+[open an issue](https://github.com/steve-hodgkiss/PushScan/issues/new) with:
+
+- your printer model, macOS version and PushScan version (Settings → General)
+- what you did, what you expected and what happened instead
+- whether you started the scan from the printer or the Mac
+- the log lines from around that time (PushScan menu → **Open Log**)
+
+Issues are public. The log includes scan file names, folder paths, your Mac's name and network
+addresses, so remove anything private first, and don't attach scans of personal documents.
+
+**Security problems:** please don't open a public issue. Use **Report a vulnerability** on the
+repository's [Security tab](https://github.com/steve-hodgkiss/PushScan/security) instead.
+
 ## Files
 
 | File | What's in it |
