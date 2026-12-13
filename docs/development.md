@@ -1,11 +1,19 @@
 # Building and changing PushScan
 
-It's plain Swift, compiled with `swiftc`. There's no Xcode project and nothing else to install.
+It's plain Swift, compiled with `swiftc`. There's no Xcode project. You need a Mac with Apple silicon
+and the command line tools for Xcode 26 or later (run `xcode-select --install` if you haven't got them).
+
+To build it and install it:
 
 ```bash
-./build.sh       # builds ~/Library/Caches/PushScan-build/PushScan.app
-./make-dmg.sh    # builds it and packages it as PushScan-<version>.dmg
+git clone https://github.com/steve-hodgkiss/PushScan.git
+cd PushScan
+./build.sh
+ditto ~/Library/Caches/PushScan-build/PushScan.app /Applications/PushScan.app
+open /Applications/PushScan.app
 ```
+
+`./make-dmg.sh` builds it and packages it as `PushScan-<version>.dmg`.
 
 The app is built in Caches because iCloud Drive adds attributes to files that break code signing. The
 version number is in `build.sh`, in the Info.plist section.
