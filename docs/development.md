@@ -57,5 +57,6 @@ The sandbox still applies, so any files you use with these have to be inside
 
 ## Checks on GitHub
 
-Every pull request is built on GitHub, which also checks the signature and sandbox. Dependabot keeps
-the GitHub Actions this uses up to date.
+Every pull request is built on GitHub, which also checks the signature and sandbox. CodeQL looks for
+security bugs once a week. It takes about 20 minutes, which is normal. Dependabot keeps the GitHub
+Actions behind all this up to date.
