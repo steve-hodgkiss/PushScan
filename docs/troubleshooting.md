@@ -1,7 +1,7 @@
 # Troubleshooting
 
-It's worth looking at the log first. Click Open Log on the Printer tab in Settings. Every registration, button
-press and scan is in there, usually with a reason if something failed.
+It's worth looking at the log first. Click Open Log on the Printer tab in Settings. Every
+registration, button press and scan is in there, usually with a reason if something failed.
 
 ## My Mac isn't listed on the printer
 
@@ -25,7 +25,7 @@ Choose the printer again on the Printer tab.
 
 ## It says it isn't allowed to save
 
-Pick the folder again with the Choose… button in Settings, then scan again.
+Pick the folder again with the Choose… button on the General tab in Settings, then scan again.
 
 ## The scan is cropped in the wrong place
 

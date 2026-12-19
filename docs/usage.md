@@ -34,8 +34,9 @@ It won't get it right every time. If it keeps cropping something badly, choose a
 
 ## File names
 
-All scans go in one folder and share one file name, set on the General tab in Settings. Type
-whatever you like in the name, and click or drag the buttons under it to add these:
+All scans go in one folder and share one file name, set on the General tab in Settings. The name is
+a row of pieces. Click Add to put in any of these, or Text… for words of your own such as "at" or
+"Invoice":
 
 | | Gives you |
 | --- | --- |
@@ -44,6 +45,10 @@ whatever you like in the name, and click or drag the buttons under it to add the
 | Time | 11-40-12 |
 | Button | File, OCR, Email or Image |
 | Number | A number that goes up with each scan: 001, 002 and so on |
+
+Drag a piece to move it, and click its × to take it out. Click a piece of your own text to change it.
+Each of the five can only be used once, and Reset at the bottom of the Add menu puts the name back as
+it started.
 
 To begin with it's Name, Date, "at", Time, which gives names like `zooplus Order 2026-12-19 at
 11-40-12.pdf` and `Photo 2026-12-19 at 11-40-12.jpg`. If a file with the same name is already there,

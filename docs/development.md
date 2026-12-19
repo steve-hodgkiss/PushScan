@@ -28,7 +28,7 @@ version number is in `build.sh`, in the Info.plist section.
 | `Discovery.swift` | Finds printers and keeps the Mac on the printer's list |
 | `AutoSize.swift` | Works out the paper size |
 | `Folders.swift` | Permission to save in the folders you've chosen |
-| `App.swift` | The menu and the Settings window |
+| `App.swift` | The menu, the Settings window and the About window |
 | `PushScan.entitlements` | What the sandbox allows |
 | `make-icon.swift` | Draws the icon |
 

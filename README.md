@@ -66,10 +66,10 @@ Have a look at [Troubleshooting](docs/troubleshooting.md) and the
 - what you did and what went wrong
 - whether you started the scan from the printer or the Mac
 
-The log usually helps too. Click Open Log on the Printer tab in Settings and copy the lines from around the
-time it happened. Issues are public, and the log includes file names, folder paths, your Mac's name
-and network addresses, so take out anything you'd rather keep to yourself. Please don't attach scans
-of personal documents.
+The log usually helps too. Click Open Log on the Printer tab in Settings and copy the lines from
+around the time it happened. Issues are public, and the log includes file names, folder paths, your
+Mac's name and network addresses, so take out anything you'd rather keep to yourself. Please don't
+attach scans of personal documents.
 
 If you've found a security problem, don't open an issue. Use "Report a vulnerability" on the
 [Security tab](https://github.com/steve-hodgkiss/PushScan/security) so it stays private until it's
