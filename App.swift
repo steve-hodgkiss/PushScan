@@ -687,7 +687,11 @@ final class LoginItem: ObservableObject {
     @Published var status = SMAppService.mainApp.status
 
     func set(_ on: Bool) {
-        if on { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            log("Couldn't \(on ? "add" : "remove") the login item: \(error.localizedDescription)")
+        }
         status = SMAppService.mainApp.status
     }
 }
@@ -708,6 +712,11 @@ struct LoginItemToggle: View {
                 Spacer()
                 Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
             }
+        } else if item.status == .notFound {
+            // macOS refuses login items for apps outside the usual places, such as a test build.
+            Text("macOS can only start PushScan at login once it's in your Applications folder.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
     }
 }
