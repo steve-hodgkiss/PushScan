@@ -1,6 +1,6 @@
 # Troubleshooting
 
-It's worth looking at the log first. Choose Open Log from the PushScan menu. Every registration, button
+It's worth looking at the log first. Click Open Log on the Printer tab in Settings. Every registration, button
 press and scan is in there, usually with a reason if something failed.
 
 ## My Mac isn't listed on the printer

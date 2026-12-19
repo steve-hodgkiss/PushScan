@@ -4,8 +4,10 @@ import AppKit
 import Combine
 import ServiceManagement
 import SwiftUI
+import UniformTypeIdentifiers
 import UserNotifications
 
+let projectURL = URL(string: "https://github.com/steve-hodgkiss/PushScan")!
 let showSettingsNotification = Notification.Name("local.pushscan.showSettings")
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotificationCenterDelegate {
@@ -78,7 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         menu.addItem(.separator())
 
         for preset in Preset.allCases {
-            let title = state.scanning ? "Scanning…" : "Scan \(preset.rawValue)"
+            let title = state.scanning ? "Scanning…" : "Scan to \(preset.title)"
             let scan = NSMenuItem(title: title, action: state.scanning ? nil : #selector(scanPreset(_:)), keyEquivalent: "")
             scan.target = self
             scan.representedObject = preset.rawValue
@@ -90,16 +92,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         if docFolder == photoFolder {
             menu.addItem(folderItem("Open Scans Folder", .document))
         } else {
-            menu.addItem(folderItem("Open Documents Folder", .document))
-            menu.addItem(folderItem("Open Photos Folder", .photo))
+            menu.addItem(folderItem("Open File Scans Folder", .document))
+            menu.addItem(folderItem("Open Image Scans Folder", .photo))
         }
         if let last = state.lastScan {
             let open = item("Open “\(last.lastPathComponent)”", #selector(openLast))
             menu.addItem(open)
         }
         menu.addItem(.separator())
-        menu.addItem(item("Open Log", #selector(openLog)))
         menu.addItem(item("Settings…", #selector(showSettings), key: ","))
+        // The log is for troubleshooting, so it only shows while Option is held, like the extra
+        // details in the Wi-Fi menu.
+        if NSEvent.modifierFlags.contains(.option) {
+            menu.addItem(item("Open Log", #selector(openLog)))
+        }
+        menu.addItem(.separator())
+        menu.addItem(item("About PushScan", #selector(showAbout)))
         menu.addItem(item("Quit PushScan", #selector(quit), key: "q"))
     }
 
@@ -135,9 +143,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     @objc func quit() { NSApp.terminate(nil) }
 
+    /// The standard About window: icon, name, version and build, plus a link to the source.
+    @objc func showAbout() {
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        let small = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        let credits = NSMutableAttributedString(
+            string: "Scans from your Brother printer's Scan button.\n",
+            attributes: [.font: small, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style])
+        credits.append(NSAttributedString(
+            string: "github.com/steve-hodgkiss/PushScan",
+            attributes: [.font: small, .link: projectURL, .paragraphStyle: style]))
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+    }
+
     @objc func showSettings() {
         if settingsWindow == nil {
-            let tabs = NSTabViewController()
+            let tabs = SettingsTabViewController()
             tabs.tabStyle = .toolbar
             func add(_ title: String, _ symbol: String, _ view: some View) {
                 let host = NSHostingController(rootView: view.frame(width: 540).fixedSize(horizontal: false, vertical: true))
@@ -148,20 +171,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
                 tabs.addTabViewItem(item)
             }
-            add("Document", "doc.text.viewfinder", PresetSettings(preset: .document))
-            add("Photo", "photo", PresetSettings(preset: .photo))
             add("General", "gearshape", GeneralSettings())
             add("Printer", "printer", PrinterSettings())
+            add(Preset.document.title, "doc.text.viewfinder", PresetSettings(preset: .document))
+            add(Preset.photo.title, "photo", PresetSettings(preset: .photo))
 
             let window = NSWindow(contentViewController: tabs)
-            window.styleMask = [.titled, .closable, .miniaturizable]
+            // Apple's guidance for settings windows: no minimise or zoom.
+            window.styleMask = [.titled, .closable]
             window.toolbarStyle = .preference
             window.isReleasedWhenClosed = false
+            tabs.restoreLastTab()
             window.center()
             settingsWindow = window
         }
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow?.makeKeyAndOrderFront(nil)
+        // Otherwise the first text field starts focused with everything selected.
+        DispatchQueue.main.async { self.settingsWindow?.makeFirstResponder(nil) }
     }
 
     // Clicking a "Scan saved" notification opens the file.
@@ -308,10 +335,6 @@ struct PresetSettings: View {
     @AppStorage private var quality: String
     @AppStorage private var searchable: Bool
     @AppStorage private var turnUpright: Bool
-    @AppStorage private var folder: String
-    @AppStorage private var prefix: String
-    @AppStorage private var smartName: Bool
-    @AppStorage(Key.addDate) private var addDate = true
 
     init(preset: Preset) {
         self.preset = preset
@@ -323,9 +346,6 @@ struct PresetSettings: View {
         _quality = AppStorage(wrappedValue: "scanned", preset.key(PresetKey.quality))
         _searchable = AppStorage(wrappedValue: doc, preset.key(PresetKey.searchable))
         _turnUpright = AppStorage(wrappedValue: doc, preset.key(PresetKey.turnUpright))
-        _folder = AppStorage(wrappedValue: "~/Documents/Scans", preset.key(PresetKey.folder))
-        _prefix = AppStorage(wrappedValue: preset.rawValue, preset.key(PresetKey.prefix))
-        _smartName = AppStorage(wrappedValue: doc, preset.key(PresetKey.smartName))
     }
 
     @ObservedObject private var state = AppState.shared
@@ -390,8 +410,8 @@ struct PresetSettings: View {
                 Toggle("Turn upside-down pages the right way up", isOn: $turnUpright)
             } header: {
                 VStack(alignment: .leading, spacing: 10) {
-                    PageHeader(symbol: preset.symbol, tint: preset.tint, title: preset.rawValue,
-                               subtitle: preset == .document ? "File, OCR and Email on the printer" : "Image on the printer",
+                    PageHeader(symbol: preset.symbol, tint: preset.tint, title: "Scan to \(preset.title)",
+                               subtitle: preset == .document ? "OCR and Email on the printer use these settings too" : "Image on the printer",
                                chips: summary) {
                         Button {
                             startScan(preset)
@@ -407,81 +427,115 @@ struct PresetSettings: View {
                 }
                 .textCase(nil)
             }
-
-            Section {
-                if preset == .document {
-                    Toggle("Name it from the contents", isOn: $smartName)
-                        .help("Uses Apple Intelligence on this Mac to name it after who it's from and what it is, such as “zooplus Order”.")
-                }
-                TextField(preset == .document && smartName ? "Otherwise name it" : "File name", text: $prefix)
-                LabeledContent("Folder") {
-                    HStack {
-                        Text(displayPath(folder))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .foregroundStyle(.secondary)
-                        Button("Choose…", action: chooseFolder)
-                    }
-                }
-            } header: {
-                Text("Save")
-            } footer: {
-                Text("For example: \(exampleName)")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
         }
         .formStyle(.grouped)
     }
+}
 
-    private var exampleName: String {
-        let name = preset == .document && smartName ? "zooplus Order"
-            : prefix.trimmingCharacters(in: .whitespaces).isEmpty ? preset.rawValue : prefix
-        let ext = preset == .document ? "pdf" : (format == "png" ? "png" : "jpg")
-        return (addDate ? "\(name) \(timestamp())" : name) + "." + ext
+/// Where scans go and what they're called: one folder and one name for File and Image scans.
+/// Shown on the General tab.
+struct SaveSettings: View {
+    @AppStorage private var folder: String
+    @AppStorage private var pattern: String
+    @AppStorage private var imageFormat: String
+
+    init() {
+        _folder = AppStorage(wrappedValue: "~/Documents/Scans", Preset.document.key(PresetKey.folder))
+        _pattern = AppStorage(wrappedValue: NamePattern.defaultPattern, Preset.document.key(PresetKey.pattern))
+        _imageFormat = AppStorage(wrappedValue: "jpeg", Preset.photo.key(PresetKey.format))
+    }
+
+    var body: some View {
+        Section {
+            LabeledContent("Folder") {
+                HStack {
+                    Text(displayPath(folder))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .foregroundStyle(.secondary)
+                    Button("Choose…", action: chooseFolder)
+                }
+            }
+            LabeledContent("File name") {
+                NamePicker(pattern: $pattern)
+            }
+            .padding(.vertical, 4)
+        } header: {
+            // The first section on the General tab, so it carries the tab's header like the others.
+            VStack(alignment: .leading, spacing: 12) {
+                PageHeader(symbol: "gearshape.fill", tint: .indigo, title: "General",
+                           subtitle: "Where scans are saved and what happens next") { EmptyView() }
+                Text("Saving").font(.headline).padding(.top, 8)
+            }
+            .textCase(nil)
+        } footer: {
+            Text("For example: \(example(.document))")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private func example(_ preset: Preset) -> String {
+        let p = pattern.trimmingCharacters(in: .whitespaces).isEmpty ? NamePattern.defaultPattern : pattern
+        let name = NamePattern.render(p, preset: preset, name: preset == .document ? "zooplus Order" : nil,
+                                      button: nil, number: Settings.nextNumber, date: Date())
+        let ext = preset == .document ? "pdf" : (imageFormat == "png" ? "png" : "jpg")
+        return name + "." + ext
     }
 
     private func chooseFolder() {
-        if let url = FolderAccess.chooseFolder(startingAt: Settings.folder(preset)) {
-            FolderAccess.grant(url, for: [preset])
+        if let url = FolderAccess.chooseFolder(startingAt: Settings.folder(.document)) {
+            FolderAccess.grant(url, for: Preset.allCases)
             folder = displayPath(url.path)
         }
     }
 }
 
+/// The Settings tabs. Remembers the last tab used, and animates the window's height when the tab
+/// changes (the top edge stays put), as Apple's own settings windows do.
+final class SettingsTabViewController: NSTabViewController {
+    private static let lastTabKey = "SettingsTab"
+
+    /// Shows the tab used last time; the first time ever, Printer, so the printer can be checked.
+    func restoreLastTab() {
+        let last = Settings.d.string(forKey: Self.lastTabKey) ?? "Printer"
+        if let index = tabViewItems.firstIndex(where: { $0.label == last }) { selectedTabViewItemIndex = index }
+    }
+
+    override func tabView(_ tabView: NSTabView, willSelect item: NSTabViewItem?) {
+        super.tabView(tabView, willSelect: item)
+        guard let window = view.window, window.isVisible, let next = item?.viewController,
+              let current = tabView.selectedTabViewItem?.viewController else { return }
+        let height = next.view.fittingSize.height
+        guard height > 0 else { return }
+        var frame = window.frame
+        let change = height - current.view.frame.height
+        frame.origin.y -= change
+        frame.size.height += change
+        // setFrame(animate:) scales the time with the distance, so small changes snap. Use a fixed,
+        // eased duration instead, close to Mail's and Safari's settings windows.
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.3
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            window.animator().setFrame(frame, display: true)
+        }
+    }
+
+    override func tabView(_ tabView: NSTabView, didSelect item: NSTabViewItem?) {
+        super.tabView(tabView, didSelect: item)
+        if let label = item?.label { Settings.d.set(label, forKey: Self.lastTabKey) }
+    }
+}
+
 /// Settings shared by both presets.
 struct GeneralSettings: View {
-    @AppStorage(Key.addDate) private var addDate = true
     @AppStorage(Key.afterScan) private var afterScan = "open"
     @AppStorage(Key.notify) private var notify = true
     @AppStorage(Key.menuBarIcon) private var menuBarIcon = true
 
-    private var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-    }
-
     var body: some View {
         Form {
-            Section {
-                Toggle("Add the date and time to file names", isOn: $addDate)
-            } header: {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .top, spacing: 14) {
-                        Image(nsImage: NSApp.applicationIconImage)
-                            .resizable()
-                            .frame(width: 60, height: 60)
-                            .padding(-4)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("PushScan").font(.title2.weight(.semibold))
-                            Text("Version \(version) · Scans from your Brother printer's Scan button")
-                                .font(.callout).foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.vertical, 6)
-                    Text("File names").font(.headline).padding(.top, 8)
-                }
-                .textCase(nil)
-            }
+            SaveSettings()
             Section("After scanning") {
                 Picker("Then", selection: $afterScan) {
                     Text("Open the scan").tag("open")
@@ -528,8 +582,14 @@ struct PrinterSettings: View {
             } header: {
                 VStack(alignment: .leading, spacing: 12) {
                     PageHeader(symbol: "printer.fill", tint: statusColour, title: statusTitle, subtitle: state.status) {
-                        Button("Reconnect", systemImage: "arrow.clockwise") { register(force: true) }
-                            .secondaryAction()
+                        HStack(spacing: 8) {
+                            Button("Open Log", systemImage: "doc.text.magnifyingglass") {
+                                NSWorkspace.shared.open(URL(fileURLWithPath: logFilePath))
+                            }
+                            .help("Every connection, button press and scan, with the time it happened. Useful when something isn't working.")
+                            Button("Reconnect", systemImage: "arrow.clockwise") { register(force: true) }
+                        }
+                        .secondaryAction()
                     }
                     .overlay(alignment: .topLeading) {
                         Circle()
@@ -605,7 +665,7 @@ struct PrinterSettings: View {
                         Button {
                             startScan(preset)
                         } label: {
-                            Label("Scan \(preset.rawValue)", systemImage: preset.symbol)
+                            Label("Scan to \(preset.title)", systemImage: preset.symbol)
                                 .frame(maxWidth: .infinity)
                         }
                         .secondaryAction()
@@ -671,5 +731,273 @@ func openScan(_ url: URL) {
     NSApp.activate(ignoringOtherApps: true)
     if alert.runModal() == .alertSecondButtonReturn, folderExists {
         NSWorkspace.shared.open(folder)
+    }
+}
+
+// MARK: - File name pattern field
+
+/// A variable in the name, shown as a rounded token such as "Date".
+final class PatternToken: NSObject {
+    let token: String
+    init(_ token: String) { self.token = token }
+    var label: String { NamePattern.variables.first { $0.token == token }?.label ?? token }
+
+    var colour: Color {
+        switch token {
+        case "{{name}}": .purple
+        case "{{date}}": .blue
+        case "{{time}}": .teal
+        case "{{button}}": .orange
+        default: .green
+        }
+    }
+    var symbol: String {
+        switch token {
+        case "{{name}}": "sparkles"
+        case "{{date}}": "calendar"
+        case "{{time}}": "clock"
+        case "{{button}}": "printer"
+        default: "number"
+        }
+    }
+}
+
+/// Converts between a pattern ("{{name}} {{date}} at {{time}}") and the token field's
+/// contents (tokens for the variables, plain text for the rest).
+enum PatternParts {
+    private static let variable = try! NSRegularExpression(pattern: "\\{\\{\\s*([A-Za-z]+)\\s*\\}\\}")
+
+    static func objects(from pattern: String) -> [Any] {
+        var parts: [Any] = []
+        var last = pattern.startIndex
+        func text(_ r: Range<String.Index>) {
+            let t = pattern[r].trimmingCharacters(in: .whitespaces)
+            if !t.isEmpty { parts.append(t) }
+        }
+        for m in variable.matches(in: pattern, range: NSRange(pattern.startIndex..., in: pattern)) {
+            guard let whole = Range(m.range, in: pattern), let name = Range(m.range(at: 1), in: pattern) else { continue }
+            let token = "{{\(pattern[name].lowercased())}}"
+            guard NamePattern.variables.contains(where: { $0.token == token }) else { continue }
+            text(last..<whole.lowerBound)
+            parts.append(PatternToken(token))
+            last = whole.upperBound
+        }
+        text(last..<pattern.endIndex)
+        return parts
+    }
+
+    /// Joins the parts with spaces, except next to joining punctuation, so "{{button}}-{{n}}" survives.
+    static func pattern(from value: Any?) -> String {
+        let items: [Any] = value as? [Any] ?? (value as? String).map { [$0] } ?? []
+        let parts = items.compactMap { ($0 as? PatternToken)?.token ?? ($0 as? String)?.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        var out = ""
+        for p in parts {
+            if let end = out.last, let start = p.first, !"-_.(".contains(end), !"-_.,)".contains(start) { out += " " }
+            out += p
+        }
+        return out
+    }
+}
+
+/// The file name as a row of pieces, like Home Assistant's name picker: each variable or bit of
+/// text is a chip that can be dragged to reorder, clicked to edit (text) and removed, with an
+/// Add menu at the end.
+struct NamePicker: View {
+    @Binding var pattern: String
+
+    private var parts: [Any] { PatternParts.objects(from: pattern) }
+
+    var body: some View {
+        let parts = self.parts
+        // Right-aligned like the other values in the form; wraps only if the name gets long.
+        FlowLayout(spacing: 6, trailing: true) {
+            ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
+                chip(for: part, at: index)
+                    .onDrag { NSItemProvider(object: String(index) as NSString) }
+                    .onDrop(of: [.text], isTargeted: nil) { providers in
+                        guard let provider = providers.first else { return false }
+                        _ = provider.loadObject(ofClass: NSString.self) { object, _ in
+                            guard let text = object as? String, let from = Int(text) else { return }
+                            DispatchQueue.main.async { move(from, to: index) }
+                        }
+                        return true
+                    }
+            }
+            addMenu
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        // Tidy names saved before repeats were stopped.
+        .onAppear { write(self.parts) }
+    }
+
+    @ViewBuilder
+    private func chip(for part: Any, at index: Int) -> some View {
+        let token = part as? PatternToken
+        let tint = token?.colour ?? .secondary
+        HStack(spacing: 5) {
+            if let token {
+                Image(systemName: token.symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                Text(token.label)
+                    .fontWeight(.medium)
+            } else {
+                Text(part as? String ?? "")
+                    .foregroundStyle(.primary)
+            }
+            Button {
+                remove(at: index)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8, weight: .bold))
+                    .frame(width: 14, height: 14)
+                    .background(Circle().fill(tint.opacity(0.18)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help("Remove")
+        }
+        .font(.callout)
+        .foregroundStyle(tint)
+        .padding(.leading, token == nil ? 10 : 8)
+        .padding(.trailing, 5)
+        .padding(.vertical, 4)
+        .background(Capsule().fill(token == nil ? Color.primary.opacity(0.06) : tint.opacity(0.16)))
+        .overlay(Capsule().strokeBorder(token == nil ? Color.primary.opacity(0.15) : tint.opacity(0.35),
+                                        style: StrokeStyle(lineWidth: 1, dash: token == nil ? [3, 2] : [])))
+        .contentShape(Capsule())
+        .onTapGesture {
+            if let text = part as? String, let new = askForText(editing: text) { replace(at: index, with: new) }
+        }
+        .help(token.flatMap { t in NamePattern.variables.first { $0.token == t.token }?.help.appending(" Drag to move it.") }
+              ?? "Text you typed. Click to change it, or drag to move it.")
+    }
+
+    private var addMenu: some View {
+        Menu {
+            ForEach(unused, id: \.token) { v in
+                Button { append(v.token) } label: { Label(v.label, systemImage: PatternToken(v.token).symbol) }
+            }
+            Divider()
+            Button("Text…") {
+                if let text = askForText(editing: nil) { append(text) }
+            }
+            Divider()
+            Button("Reset to Name, Date at Time") { pattern = NamePattern.defaultPattern }
+        } label: {
+            Label("Add", systemImage: "plus")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(Capsule().strokeBorder(Color.accentColor.opacity(0.5), lineWidth: 1))
+    }
+
+    // MARK: Editing
+
+    /// Saves the pieces, keeping only the first of any variable used twice.
+    private func write(_ parts: [Any]) {
+        var seen = Set<String>()
+        let unique = parts.filter { part in
+            guard let token = part as? PatternToken else { return true }
+            return seen.insert(token.token).inserted
+        }
+        let new = PatternParts.pattern(from: unique)
+        if new != pattern { pattern = new }
+    }
+
+    /// Variables not in the name yet: each can only be used once.
+    private var unused: [(token: String, label: String, help: String)] {
+        let used = Set(parts.compactMap { ($0 as? PatternToken)?.token })
+        return NamePattern.variables.filter { !used.contains($0.token) }
+    }
+
+    private func append(_ piece: String) { write(parts + PatternParts.objects(from: piece)) }
+
+    private func remove(at index: Int) {
+        var p = parts
+        guard p.indices.contains(index) else { return }
+        p.remove(at: index)
+        write(p)
+    }
+
+    private func replace(at index: Int, with text: String) {
+        var p = parts
+        guard p.indices.contains(index) else { return }
+        p[index] = text
+        write(p)
+    }
+
+    private func move(_ from: Int, to: Int) {
+        var p = parts
+        guard from != to, p.indices.contains(from), p.indices.contains(to) else { return }
+        let item = p.remove(at: from)
+        p.insert(item, at: to)
+        write(p)
+    }
+
+    /// A small sheet-style prompt for a piece of text, such as "at" or "Invoice".
+    private func askForText(editing current: String?) -> String? {
+        let alert = NSAlert()
+        alert.messageText = current == nil ? "Add text to the name" : "Change the text"
+        alert.informativeText = "It goes into the file name as you type it, such as “at” or “Invoice”."
+        let field = NSTextField(string: current ?? "")
+        field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
+        alert.accessoryView = field
+        alert.addButton(withTitle: current == nil ? "Add" : "Change")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let text = field.stringValue.trimmingCharacters(in: .whitespaces)
+        return text.isEmpty ? nil : text
+    }
+}
+
+/// Lays its children out left to right, wrapping onto new rows; with `trailing`, each row is
+/// pushed to the right edge.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+    var trailing = false
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> (positions: [CGPoint], size: CGSize) {
+        var positions: [CGPoint] = []
+        var rowStart = 0
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, widest: CGFloat = 0
+        func finishRow() {
+            let rowWidth = max(0, x - spacing)
+            if trailing && width.isFinite {
+                for i in rowStart..<positions.count { positions[i].x += width - rowWidth }
+            }
+            widest = max(widest, rowWidth)
+            rowStart = positions.count
+        }
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > width {
+                finishRow()
+                y += rowHeight + spacing
+                x = 0
+                rowHeight = 0
+            }
+            positions.append(CGPoint(x: x, y: y))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        finishRow()
+        return (positions, CGSize(width: widest, height: y + rowHeight))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let result = arrange(subviews, width: proposal.width ?? .infinity)
+        return CGSize(width: proposal.width ?? result.size.width, height: result.size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let result = arrange(subviews, width: bounds.width)
+        for (view, point) in zip(subviews, result.positions) {
+            view.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y), proposal: .unspecified)
+        }
     }
 }

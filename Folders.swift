@@ -99,7 +99,7 @@ enum FolderAccess {
             let alert = NSAlert()
             alert.messageText = "Allow PushScan to save scans in “\(displayPath(path))”?"
             alert.informativeText = "macOS only lets PushScan save in folders you choose. In the next window, "
-                + "click Allow to use this folder for \(presets.map(\.rawValue).joined(separator: " and ")) scans, "
+                + "click Allow to use this folder for \(presets.map(\.title).joined(separator: " and ")) scans, "
                 + "or pick another folder."
             alert.addButton(withTitle: "Continue")
             alert.addButton(withTitle: "Later")
