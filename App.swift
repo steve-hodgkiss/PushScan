@@ -261,7 +261,7 @@ struct PageHeader<Accessory: View>: View {
     let symbol: String
     let tint: Color
     let title: String
-    let subtitle: String
+    var subtitle = ""
     var chips: [String] = []
     @ViewBuilder var accessory: Accessory
 
@@ -278,7 +278,9 @@ struct PageHeader<Accessory: View>: View {
                 .shadow(color: tint.opacity(0.35), radius: 6, y: 3)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.title2.weight(.semibold))
-                Text(subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                if !subtitle.isEmpty {
+                    Text(subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                }
                 if !chips.isEmpty {
                     SummaryChips(items: chips, tint: tint).padding(.top, 3)
                 }
@@ -411,7 +413,6 @@ struct PresetSettings: View {
             } header: {
                 VStack(alignment: .leading, spacing: 10) {
                     PageHeader(symbol: preset.symbol, tint: preset.tint, title: "Scan to \(preset.title)",
-                               subtitle: preset == .document ? "OCR and Email on the printer use these settings too" : "Image on the printer",
                                chips: summary) {
                         Button {
                             startScan(preset)
@@ -463,8 +464,7 @@ struct SaveSettings: View {
         } header: {
             // The first section on the General tab, so it carries the tab's header like the others.
             VStack(alignment: .leading, spacing: 12) {
-                PageHeader(symbol: "gearshape.fill", tint: .indigo, title: "General",
-                           subtitle: "Where scans are saved and what happens next") { EmptyView() }
+                PageHeader(symbol: "gearshape.fill", tint: .indigo, title: "General") { EmptyView() }
                 Text("Saving").font(.headline).padding(.top, 8)
             }
             .textCase(nil)
