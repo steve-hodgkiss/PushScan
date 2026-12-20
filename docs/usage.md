@@ -40,7 +40,7 @@ a row of pieces. Click Add to put in any of these, or Text… for words of your 
 
 | | Gives you |
 | --- | --- |
-| Name | For documents, what the page is, such as "zooplus Order". For images, "Photo". |
+| Name | For documents, what the page is, such as "Amazon Order". For images, "Photo". |
 | Date | 2026-12-19 |
 | Time | 11-40-12 |
 | Button | File, OCR, Email or Image |
@@ -50,7 +50,7 @@ Drag a piece to move it, and click its × to take it out. Click a piece of your 
 Each of the five can only be used once, and Reset at the bottom of the Add menu puts the name back as
 it started.
 
-To begin with it's Name, Date, "at", Time, which gives names like `zooplus Order 2026-12-19 at
+To begin with it's Name, Date, "at", Time, which gives names like `Amazon Order 2026-12-19 at
 11-40-12.pdf` and `Photo 2026-12-19 at 11-40-12.jpg`. If a file with the same name is already there,
 PushScan adds a number rather than replace it.
 

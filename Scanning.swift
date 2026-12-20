@@ -305,7 +305,7 @@ private func runScan(_ preset: Preset, button: String?, printerIP: String?, inte
 enum NamePattern {
     /// The variables, with the label and description shown in Settings.
     static let variables: [(token: String, label: String, help: String)] = [
-        ("{{name}}", "Name", "For documents, what the page is, such as “zooplus Order”, worked out by Apple Intelligence on this Mac (“Scan” if it can't tell). For images, “Photo”."),
+        ("{{name}}", "Name", "For documents, what the page is, such as “Amazon Order”, worked out by Apple Intelligence on this Mac (“Scan” if it can't tell). For images, “Photo”."),
         ("{{date}}", "Date", "The date of the scan, such as 2026-12-19."),
         ("{{time}}", "Time", "The time of the scan, such as 11-40-12."),
         ("{{button}}", "Button", "File, OCR, Email or Image: the option chosen on the printer."),
@@ -530,7 +530,7 @@ func plainText(_ page: RecognisedText) -> String {
 
 // MARK: - Naming from the contents
 
-/// A short name such as "zooplus Order" for a document's text, from Apple's on-device model
+/// A short name such as "Amazon Order" for a document's text, from Apple's on-device model
 /// (macOS 26 with Apple Intelligence). Nil when there's too little text or the model isn't available.
 func suggestName(for text: String) -> String? {
     let text = String(text.prefix(2000))
@@ -543,7 +543,7 @@ func suggestName(for text: String) -> String? {
     }
     let instructions = """
         You name scanned letters and documents. Reply with only a short file name of 2 to 6 words: \
-        who it's from, then what it is. Examples: "zooplus Order", "HMRC Tax Code Notice", \
+        who it's from, then what it is. Examples: "Amazon Order", "HMRC Tax Code Notice", \
         "Thames Water Bill", "Dr Patel Appointment Letter". Use the organisation's name as written. \
         No dates, no quotes, no punctuation except hyphens, no file extension.
         """

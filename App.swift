@@ -485,7 +485,7 @@ struct SaveSettings: View {
 
     private func example(_ preset: Preset) -> String {
         let p = pattern.trimmingCharacters(in: .whitespaces).isEmpty ? NamePattern.defaultPattern : pattern
-        let name = NamePattern.render(p, preset: preset, name: preset == .document ? "zooplus Order" : nil,
+        let name = NamePattern.render(p, preset: preset, name: preset == .document ? "Amazon Order" : nil,
                                       button: nil, number: Settings.nextNumber, date: Date())
         let ext = preset == .document ? "pdf" : (imageFormat == "png" ? "png" : "jpg")
         return name + "." + ext
