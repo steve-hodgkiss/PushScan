@@ -166,8 +166,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             }
             add("General", "gearshape", GeneralSettings())
             add("Printer", "printer", PrinterSettings())
-            add(Preset.document.title, "doc.text.viewfinder", PresetSettings(preset: .document))
-            add(Preset.photo.title, "photo", PresetSettings(preset: .photo))
+            // File and Image differ by a few points (a picker row against a switch), which made the
+            // window twitch when switching between them. Give both the taller height so it stays still.
+            func height(_ view: some View) -> CGFloat {
+                NSHostingController(rootView: view.frame(width: 540).fixedSize(horizontal: false, vertical: true))
+                    .view.fittingSize.height
+            }
+            let presetHeight = Preset.allCases.map { height(PresetSettings(preset: $0)) }.max() ?? 0
+            add(Preset.document.title, "doc.text.viewfinder",
+                PresetSettings(preset: .document).frame(minHeight: presetHeight, alignment: .top))
+            add(Preset.photo.title, "photo",
+                PresetSettings(preset: .photo).frame(minHeight: presetHeight, alignment: .top))
 
             let window = NSWindow(contentViewController: tabs)
             // Apple's guidance for settings windows: no minimise or zoom.
