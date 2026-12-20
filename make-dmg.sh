@@ -64,17 +64,25 @@ LAYOUT
 then
   echo "Couldn't lay out the window (is Terminal allowed to control Finder?). The DMG will still work." >&2
 fi
-# The disk's own icon is the app icon. Set last, once Finder has finished with the window:
-# an icon set before the layout was gone from the finished DMG.
+# The disk's own icon is the app icon. Set last, once Finder has finished with the window: an icon
+# set before the layout was gone from the finished DMG. Finder can still be saving the window for a
+# moment after it closes, and may clear the flag again, so set it and check, a few times if need be.
 cp "$APP/Contents/Resources/PushScan.icns" "$MOUNT/.VolumeIcon.icns"
-SetFile -a C "$MOUNT" || xattr -wx com.apple.FinderInfo "0000000000000000040000000000000000000000000000000000000000000000" "$MOUNT"
-sync
-if [[ -f "$MOUNT/.VolumeIcon.icns" ]] && GetFileInfo -a "$MOUNT" | grep -q C; then
-  echo "Disk icon: set"
-else
-  echo "Warning: the disk's custom icon didn't take." >&2
-fi
-hdiutil detach -quiet "$DEVICE"
+SetFile -c icnC "$MOUNT/.VolumeIcon.icns" 2>/dev/null || true
+ICON=no
+for _ in {1..10}; do
+  sleep 1
+  SetFile -a C "$MOUNT" 2>/dev/null || xattr -wx com.apple.FinderInfo "0000000000000000040000000000000000000000000000000000000000000000" "$MOUNT"
+  sync
+  if GetFileInfo -a "$MOUNT" 2>/dev/null | grep -q C; then ICON=yes; break; fi
+done
+if [ "$ICON" = yes ]; then echo "Disk icon: set"; else echo "Warning: the disk's custom icon didn't take." >&2; fi
+
+# Unmount. Finder may still have the disk open for a second or two, so try again before forcing it.
+for attempt in {1..10}; do
+  hdiutil detach -quiet "$DEVICE" 2>/dev/null && break
+  if [ "$attempt" = 10 ]; then hdiutil detach -quiet -force "$DEVICE"; else sleep 1; fi
+done
 OUT=$(mktemp -d)/$DMG
 hdiutil convert -quiet "$TMP_DMG" -format UDZO -imagekey zlib-level=9 -o "$OUT"
 codesign --force --sign - "$OUT"
