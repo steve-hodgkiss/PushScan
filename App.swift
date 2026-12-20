@@ -413,6 +413,7 @@ struct PresetSettings: View {
             } header: {
                 VStack(alignment: .leading, spacing: 10) {
                     PageHeader(symbol: preset.symbol, tint: preset.tint, title: "Scan to \(preset.title)",
+                               subtitle: preset == .document ? "Also used for OCR and Email" : "For photos",
                                chips: summary) {
                         Button {
                             startScan(preset)
@@ -464,7 +465,8 @@ struct SaveSettings: View {
         } header: {
             // The first section on the General tab, so it carries the tab's header like the others.
             VStack(alignment: .leading, spacing: 12) {
-                PageHeader(symbol: "gearshape.fill", tint: .indigo, title: "General") { EmptyView() }
+                PageHeader(symbol: "gearshape.fill", tint: .indigo, title: "General",
+                           subtitle: "Where scans go") { EmptyView() }
                 Text("Saving").font(.headline).padding(.top, 8)
             }
             .textCase(nil)
