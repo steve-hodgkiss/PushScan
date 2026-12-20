@@ -472,7 +472,7 @@ struct SaveSettings: View {
             // The first section on the General tab, so it carries the tab's header like the others.
             VStack(alignment: .leading, spacing: 12) {
                 PageHeader(symbol: "gearshape.fill", tint: .indigo, title: "General",
-                           subtitle: "Where scans go") { EmptyView() }
+                           subtitle: "Scan naming and app behaviour") { EmptyView() }
                 Text("Saving").font(.headline).padding(.top, 8)
             }
             .textCase(nil)
