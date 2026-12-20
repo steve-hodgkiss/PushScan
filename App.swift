@@ -158,6 +158,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             func add(_ title: String, _ symbol: String, _ view: some View) {
                 let host = NSHostingController(rootView: view.frame(width: 540).fixedSize(horizontal: false, vertical: true))
                 host.sizingOptions = [.preferredContentSize]
+                // Build and measure every tab now. Otherwise a tab's size is only known once it has
+                // been shown, and the first switch to it jumps instead of animating.
+                host.preferredContentSize = host.view.fittingSize
                 host.title = title
                 let item = NSTabViewItem(viewController: host)
                 item.label = title
