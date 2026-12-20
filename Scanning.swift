@@ -105,11 +105,7 @@ enum Settings {
             photo.key(PresetKey.turnUpright): false,
             photo.key(PresetKey.folder): "~/Documents/Scans",
         ])
-        migrateOldSettings()
         migrateToNamePatterns()
-        // Briefly in 1.9 development Image scans had a name and counter of their own.
-        d.removeObject(forKey: Preset.photo.key(PresetKey.pattern))
-        d.removeObject(forKey: Preset.photo.key(PresetKey.counter))
     }
 
     /// 1.9 replaced the fixed name, "Name it from the contents" and "Add the date and time"
@@ -129,26 +125,6 @@ enum Settings {
             log("File names now use the pattern “\(pattern)”.")
         }
         for key in oldKeys { d.removeObject(forKey: key) }
-    }
-
-    /// Version 1.1 had one set of scan settings; carry them over to the Document preset.
-    private static func migrateOldSettings() {
-        let moves: [(String, String)] = [
-            ("Colour", Preset.document.key(PresetKey.colour)),
-            ("Resolution", Preset.document.key(PresetKey.resolution)),
-            ("PaperSize", Preset.document.key(PresetKey.paper)),
-            ("SearchablePDFs", Preset.document.key(PresetKey.searchable)),
-            ("TurnUpright", Preset.document.key(PresetKey.turnUpright)),
-            ("NamePrefix", Preset.document.key(PresetKey.prefix)),
-            ("OutputFolder", Preset.document.key(PresetKey.folder)),
-        ]
-        for (old, new) in moves {
-            guard let value = d.object(forKey: old) else { continue }
-            d.set(value, forKey: new)
-            if old == "OutputFolder" { d.set(value, forKey: Preset.photo.key(PresetKey.folder)) }
-            d.removeObject(forKey: old)
-        }
-        d.removeObject(forKey: "FileFormat")
     }
 
     /// The printer's address, or "" until one is found or chosen.

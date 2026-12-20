@@ -101,11 +101,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
         menu.addItem(.separator())
         menu.addItem(item("Settings…", #selector(showSettings), key: ","))
-        // The log is for troubleshooting, so it only shows while Option is held, like the extra
-        // details in the Wi-Fi menu.
-        if NSEvent.modifierFlags.contains(.option) {
-            menu.addItem(item("Open Log", #selector(openLog)))
-        }
         menu.addItem(.separator())
         menu.addItem(item("About PushScan", #selector(showAbout)))
         menu.addItem(item("Quit PushScan", #selector(quit), key: "q"))
@@ -138,8 +133,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     }
 
     @objc func reconnect() { register(force: true) }
-
-    @objc func openLog() { NSWorkspace.shared.open(URL(fileURLWithPath: logFilePath)) }
 
     @objc func quit() { NSApp.terminate(nil) }
 
@@ -749,24 +742,38 @@ func openScan(_ url: URL) {
     }
 }
 
-// MARK: - File name pattern field
+// MARK: - File name pieces
 
-/// A variable in the name, shown as a rounded token such as "Date".
-final class PatternToken: NSObject {
-    let token: String
-    init(_ token: String) { self.token = token }
-    var label: String { NamePattern.variables.first { $0.token == token }?.label ?? token }
+/// One piece of the file name: a variable such as {{date}}, or text the user typed.
+enum NamePart: Equatable {
+    case variable(String)   // the token, e.g. "{{date}}"
+    case text(String)
 
+    var token: String? { if case .variable(let t) = self { t } else { nil } }
+
+    var label: String {
+        switch self {
+        case .variable(let t): NamePattern.variables.first { $0.token == t }?.label ?? t
+        case .text(let t): t
+        }
+    }
+    var help: String {
+        switch self {
+        case .variable(let t): (NamePattern.variables.first { $0.token == t }?.help ?? "") + " Drag to move it."
+        case .text: "Text you typed. Click to change it, or drag to move it."
+        }
+    }
     var colour: Color {
         switch token {
         case "{{name}}": .purple
         case "{{date}}": .blue
         case "{{time}}": .teal
         case "{{button}}": .orange
-        default: .green
+        case "{{n}}": .green
+        default: .secondary
         }
     }
-    var symbol: String {
+    static func symbol(for token: String) -> String {
         switch token {
         case "{{name}}": "sparkles"
         case "{{date}}": "calendar"
@@ -775,39 +782,34 @@ final class PatternToken: NSObject {
         default: "number"
         }
     }
-}
 
-/// Converts between a pattern ("{{name}} {{date}} at {{time}}") and the token field's
-/// contents (tokens for the variables, plain text for the rest).
-enum PatternParts {
     private static let variable = try! NSRegularExpression(pattern: "\\{\\{\\s*([A-Za-z]+)\\s*\\}\\}")
 
-    static func objects(from pattern: String) -> [Any] {
-        var parts: [Any] = []
+    /// Splits a pattern such as "{{name}} {{date}} at {{time}}" into pieces.
+    static func parts(of pattern: String) -> [NamePart] {
+        var parts: [NamePart] = []
         var last = pattern.startIndex
         func text(_ r: Range<String.Index>) {
             let t = pattern[r].trimmingCharacters(in: .whitespaces)
-            if !t.isEmpty { parts.append(t) }
+            if !t.isEmpty { parts.append(.text(t)) }
         }
         for m in variable.matches(in: pattern, range: NSRange(pattern.startIndex..., in: pattern)) {
             guard let whole = Range(m.range, in: pattern), let name = Range(m.range(at: 1), in: pattern) else { continue }
             let token = "{{\(pattern[name].lowercased())}}"
             guard NamePattern.variables.contains(where: { $0.token == token }) else { continue }
             text(last..<whole.lowerBound)
-            parts.append(PatternToken(token))
+            parts.append(.variable(token))
             last = whole.upperBound
         }
         text(last..<pattern.endIndex)
         return parts
     }
 
-    /// Joins the parts with spaces, except next to joining punctuation, so "{{button}}-{{n}}" survives.
-    static func pattern(from value: Any?) -> String {
-        let items: [Any] = value as? [Any] ?? (value as? String).map { [$0] } ?? []
-        let parts = items.compactMap { ($0 as? PatternToken)?.token ?? ($0 as? String)?.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
+    /// Joins pieces with spaces, except next to joining punctuation, so "{{button}}-{{n}}" survives.
+    static func pattern(of parts: [NamePart]) -> String {
         var out = ""
-        for p in parts {
+        for part in parts {
+            let p = part.token ?? part.label
             if let end = out.last, let start = p.first, !"-_.(".contains(end), !"-_.,)".contains(start) { out += " " }
             out += p
         }
@@ -821,7 +823,7 @@ enum PatternParts {
 struct NamePicker: View {
     @Binding var pattern: String
 
-    private var parts: [Any] { PatternParts.objects(from: pattern) }
+    private var parts: [NamePart] { NamePart.parts(of: pattern) }
 
     var body: some View {
         let parts = self.parts
@@ -847,17 +849,17 @@ struct NamePicker: View {
     }
 
     @ViewBuilder
-    private func chip(for part: Any, at index: Int) -> some View {
-        let token = part as? PatternToken
-        let tint = token?.colour ?? .secondary
+    private func chip(for part: NamePart, at index: Int) -> some View {
+        let token = part.token
+        let tint = part.colour
         HStack(spacing: 5) {
             if let token {
-                Image(systemName: token.symbol)
+                Image(systemName: NamePart.symbol(for: token))
                     .font(.system(size: 10, weight: .semibold))
-                Text(token.label)
+                Text(part.label)
                     .fontWeight(.medium)
             } else {
-                Text(part as? String ?? "")
+                Text(part.label)
                     .foregroundStyle(.primary)
             }
             Button {
@@ -882,16 +884,15 @@ struct NamePicker: View {
                                         style: StrokeStyle(lineWidth: 1, dash: token == nil ? [3, 2] : [])))
         .contentShape(Capsule())
         .onTapGesture {
-            if let text = part as? String, let new = askForText(editing: text) { replace(at: index, with: new) }
+            if case .text(let text) = part, let new = askForText(editing: text) { replace(at: index, with: new) }
         }
-        .help(token.flatMap { t in NamePattern.variables.first { $0.token == t.token }?.help.appending(" Drag to move it.") }
-              ?? "Text you typed. Click to change it, or drag to move it.")
+        .help(part.help)
     }
 
     private var addMenu: some View {
         Menu {
             ForEach(unused, id: \.token) { v in
-                Button { append(v.token) } label: { Label(v.label, systemImage: PatternToken(v.token).symbol) }
+                Button { append(v.token) } label: { Label(v.label, systemImage: NamePart.symbol(for: v.token)) }
             }
             Divider()
             Button("Text…") {
@@ -914,23 +915,23 @@ struct NamePicker: View {
     // MARK: Editing
 
     /// Saves the pieces, keeping only the first of any variable used twice.
-    private func write(_ parts: [Any]) {
+    private func write(_ parts: [NamePart]) {
         var seen = Set<String>()
         let unique = parts.filter { part in
-            guard let token = part as? PatternToken else { return true }
-            return seen.insert(token.token).inserted
+            guard let token = part.token else { return true }
+            return seen.insert(token).inserted
         }
-        let new = PatternParts.pattern(from: unique)
+        let new = NamePart.pattern(of: unique)
         if new != pattern { pattern = new }
     }
 
     /// Variables not in the name yet: each can only be used once.
     private var unused: [(token: String, label: String, help: String)] {
-        let used = Set(parts.compactMap { ($0 as? PatternToken)?.token })
+        let used = Set(parts.compactMap(\.token))
         return NamePattern.variables.filter { !used.contains($0.token) }
     }
 
-    private func append(_ piece: String) { write(parts + PatternParts.objects(from: piece)) }
+    private func append(_ piece: String) { write(parts + NamePart.parts(of: piece)) }
 
     private func remove(at index: Int) {
         var p = parts
@@ -942,7 +943,7 @@ struct NamePicker: View {
     private func replace(at index: Int, with text: String) {
         var p = parts
         guard p.indices.contains(index) else { return }
-        p[index] = text
+        p[index] = .text(text)
         write(p)
     }
 
