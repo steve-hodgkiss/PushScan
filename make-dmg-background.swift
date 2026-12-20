@@ -69,7 +69,7 @@ func flight(_ u: Double) -> CGPoint {
 let steps = 400
 let trail = CGMutablePath()
 trail.move(to: flight(0))
-for i in 1...steps where Double(i) / Double(steps) <= 0.93 { trail.addLine(to: flight(Double(i) / Double(steps))) }
+for i in 1...steps where Double(i) / Double(steps) <= 0.84 { trail.addLine(to: flight(Double(i) / Double(steps))) }
 cg.saveGState()
 cg.addPath(trail)
 cg.setLineWidth(2.4)
@@ -82,36 +82,23 @@ cg.restoreGState()
 // The paper airplane at the end of the path, nose along the direction of flight.
 let tip = flight(1), before = flight(0.985)
 let angle = atan2(tip.y - before.y, tip.x - before.x)
+// Apple's paper plane symbol (as in Mail and Messages), solid blue like the app icon, so the fold
+// shows as a white line. It's rendered at the full pixel size so it stays sharp, and turned a further
+// 45° because the symbol itself points up and to the right.
+let config = NSImage.SymbolConfiguration(pointSize: 46 * scale, weight: .semibold)
+    .applying(NSImage.SymbolConfiguration(paletteColors: [blue]))
+let plane = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: nil)!.withSymbolConfiguration(config)!
+let planeSize = CGSize(width: plane.size.width / scale, height: plane.size.height / scale)
+var proposed = CGRect(origin: .zero, size: plane.size)
+let planeImage = plane.cgImage(forProposedRect: &proposed, context: nil, hints: nil)!
+let back = 19.0   // from the nose back to the middle of the plane
 cg.saveGState()
-cg.translateBy(x: tip.x, y: tip.y)
-cg.rotate(by: angle)
-cg.scaleBy(x: 1.15, y: 1.15)
-// Nose at the origin, pointing along +x. Seen from slightly above: the near wing, the keel folded
-// under it, and a sliver of the far wing.
-let nose = CGPoint(x: 0, y: 0)
-func shape(_ points: [CGPoint], _ fill: NSColor) {
-    let p = CGMutablePath()
-    p.addLines(between: [nose] + points)
-    p.closeSubpath()
-    cg.addPath(p)
-    cg.setFillColor(fill.cgColor)
-    cg.setStrokeColor(blue.cgColor)
-    cg.setLineWidth(1.3)
-    cg.setLineJoin(.round)
-    cg.drawPath(using: .fillStroke)
-}
-cg.setShadow(offset: CGSize(width: 0, height: 4), blur: 6, color: blue.withAlphaComponent(0.25).cgColor)
-shape([CGPoint(x: -46, y: -17), CGPoint(x: -33, y: 1), CGPoint(x: -27, y: 14)], .white)                     // whole dart
-cg.setShadow(offset: .zero, blur: 0, color: nil)
-shape([CGPoint(x: -33, y: 1), CGPoint(x: -27, y: 14)], NSColor(srgbRed: 0.72, green: 0.83, blue: 0.99, alpha: 1)) // underside
-shape([CGPoint(x: -33, y: 1), CGPoint(x: -39, y: 7)], NSColor(srgbRed: 0.45, green: 0.64, blue: 0.95, alpha: 1))   // tucked fold
-// A mint crease along the wing, like the scan line on the icon.
-cg.setStrokeColor(mint.cgColor)
-cg.setLineWidth(1.8)
-cg.setLineCap(.round)
-cg.move(to: CGPoint(x: -8, y: -2.5))
-cg.addLine(to: CGPoint(x: -34, y: -12))
-cg.strokePath()
+cg.translateBy(x: tip.x - back * cos(angle), y: tip.y - back * sin(angle))
+cg.rotate(by: angle + Double.pi / 4)
+cg.scaleBy(x: 1, y: -1)   // images draw the right way up in an unflipped space
+cg.setShadow(offset: CGSize(width: 0, height: -4), blur: 8, color: blue.withAlphaComponent(0.35).cgColor)
+cg.interpolationQuality = .high
+cg.draw(planeImage, in: CGRect(x: -planeSize.width / 2, y: -planeSize.height / 2, width: planeSize.width, height: planeSize.height))
 cg.restoreGState()
 
 // The words.
