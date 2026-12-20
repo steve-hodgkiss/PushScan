@@ -31,8 +31,14 @@ if [ -d /Volumes/PushScan ]; then
   echo "Eject the PushScan disk that's already open, then run this again." >&2
   exit 1
 fi
-DEVICE=$(hdiutil attach -readwrite -noverify -noautoopen "$TMP_DMG" | awk '/Apple_HFS/ {print $1}')
+# (hdiutil warns that attach is deprecated in favour of diskutil, but it still works on every macOS.)
+DEVICE=$(hdiutil attach -readwrite -noverify -noautoopen "$TMP_DMG" 2>/dev/null | awk '/Apple_HFS/ {print $1}')
 MOUNT=/Volumes/PushScan
+# Finder takes a moment to notice a new disk: wait for it (up to 15 seconds) before laying it out.
+for _ in {1..30}; do
+  [ "$(osascript -e 'tell application "Finder" to exists disk "PushScan"' 2>/dev/null)" = "true" ] && break
+  sleep 0.5
+done
 # Tell Finder the volume has a custom icon.
 SetFile -a C "$MOUNT" 2>/dev/null || xattr -wx com.apple.FinderInfo "0000000000000000040000000000000000000000000000000000000000000000" "$MOUNT"
 # Lay out the window: 640 × 400, no toolbar, big icons placed on the background's flight path.
