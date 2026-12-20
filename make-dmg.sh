@@ -20,9 +20,6 @@ swift make-dmg-background.swift "$BG/1x.png" 1
 swift make-dmg-background.swift "$BG/2x.png" 2
 tiffutil -cathidpicheck "$BG/1x.png" "$BG/2x.png" -out "$STAGE/.background/background.tiff" 2>/dev/null
 
-# Volume icon from the app icon.
-cp "$APP/Contents/Resources/PushScan.icns" "$STAGE/.VolumeIcon.icns"
-
 rm -f "$DMG"
 TMP_DMG=$(mktemp -d)/rw.dmg
 hdiutil create -quiet -volname "PushScan" -srcfolder "$STAGE" -fs HFS+ -format UDRW -ov "$TMP_DMG"
@@ -39,8 +36,6 @@ for _ in {1..30}; do
   [ "$(osascript -e 'tell application "Finder" to exists disk "PushScan"' 2>/dev/null)" = "true" ] && break
   sleep 0.5
 done
-# Tell Finder the volume has a custom icon.
-SetFile -a C "$MOUNT" 2>/dev/null || xattr -wx com.apple.FinderInfo "0000000000000000040000000000000000000000000000000000000000000000" "$MOUNT"
 # Lay out the window: 640 × 400, no toolbar, big icons placed on the background's flight path.
 # The first time, macOS asks whether Terminal may control Finder.
 if ! osascript <<'LAYOUT'
@@ -69,7 +64,16 @@ LAYOUT
 then
   echo "Couldn't lay out the window (is Terminal allowed to control Finder?). The DMG will still work." >&2
 fi
+# The disk's own icon is the app icon. Set last, once Finder has finished with the window:
+# an icon set before the layout was gone from the finished DMG.
+cp "$APP/Contents/Resources/PushScan.icns" "$MOUNT/.VolumeIcon.icns"
+SetFile -a C "$MOUNT" || xattr -wx com.apple.FinderInfo "0000000000000000040000000000000000000000000000000000000000000000" "$MOUNT"
 sync
+if [[ -f "$MOUNT/.VolumeIcon.icns" ]] && GetFileInfo -a "$MOUNT" | grep -q C; then
+  echo "Disk icon: set"
+else
+  echo "Warning: the disk's custom icon didn't take." >&2
+fi
 hdiutil detach -quiet "$DEVICE"
 OUT=$(mktemp -d)/$DMG
 hdiutil convert -quiet "$TMP_DMG" -format UDZO -imagekey zlib-level=9 -o "$OUT"
