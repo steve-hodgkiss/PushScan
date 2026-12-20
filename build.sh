@@ -44,21 +44,6 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 PLIST
 # The licences have to travel with the app.
 cp LICENSE THIRD-PARTY-NOTICES.md "$APP/Contents/Resources/"
-# The first time the sandboxed app runs, macOS moves its settings and log into its container.
-cat > "$APP/Contents/Resources/container-migration.plist" <<'MIGRATE'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Move</key>
-  <array>
-    <string>${Library}/Preferences/local.pushscan.agent.plist</string>
-    <string>${Library}/Logs/PushScan.log</string>
-    <string>${Library}/Logs/PushScan.old.log</string>
-  </array>
-</dict>
-</plist>
-MIGRATE
 # Hardened Runtime (--options runtime) and the App Sandbox (PushScan.entitlements).
 codesign --force --sign - --options runtime --entitlements PushScan.entitlements "$APP"
 echo "Built $APP"
