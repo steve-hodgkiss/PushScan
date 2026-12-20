@@ -286,7 +286,8 @@ struct PageHeader<Accessory: View>: View {
                 }
             }
             // Takes all the room up to the button, so the labels row knows how much space it has.
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // Without labels, the two lines sit centred beside the icon rather than at its top.
+            .frame(maxWidth: .infinity, minHeight: chips.isEmpty ? 52 : nil, alignment: .leading)
             accessory
                 .fixedSize()         // never squeezed by the text beside it
                 .padding(.leading, 12)
@@ -506,12 +507,15 @@ final class SettingsTabViewController: NSTabViewController {
 
     override func tabView(_ tabView: NSTabView, willSelect item: NSTabViewItem?) {
         super.tabView(tabView, willSelect: item)
-        guard let window = view.window, window.isVisible, let next = item?.viewController,
-              let current = tabView.selectedTabViewItem?.viewController else { return }
-        let height = next.view.fittingSize.height
+        guard let window = view.window, window.isVisible, let next = item?.viewController else { return }
+        // Use the same height the tab view controller will apply afterwards (the tab's preferred
+        // size), so it has nothing left to adjust and the animation doesn't end with a bump.
+        let preferred = next.preferredContentSize.height
+        let height = preferred > 0 ? preferred : next.view.fittingSize.height
         guard height > 0 else { return }
         var frame = window.frame
-        let change = height - current.view.frame.height
+        let change = height - window.contentLayoutRect.height
+        guard abs(change) >= 1 else { return }
         frame.origin.y -= change
         frame.size.height += change
         // setFrame(animate:) scales the time with the distance, so small changes snap. Use a fixed,
@@ -822,7 +826,7 @@ struct NamePicker: View {
     var body: some View {
         let parts = self.parts
         // Right-aligned like the other values in the form; wraps only if the name gets long.
-        FlowLayout(spacing: 6, trailing: true) {
+        FlowLayout(spacing: 5, trailing: true) {
             ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
                 chip(for: part, at: index)
                     .onDrag { NSItemProvider(object: String(index) as NSString) }
@@ -849,7 +853,7 @@ struct NamePicker: View {
         HStack(spacing: 5) {
             if let token {
                 Image(systemName: token.symbol)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 10, weight: .semibold))
                 Text(token.label)
                     .fontWeight(.medium)
             } else {
@@ -860,19 +864,19 @@ struct NamePicker: View {
                 remove(at: index)
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .bold))
-                    .frame(width: 14, height: 14)
+                    .font(.system(size: 7, weight: .bold))
+                    .frame(width: 13, height: 13)
                     .background(Circle().fill(tint.opacity(0.18)))
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .help("Remove")
         }
-        .font(.callout)
+        .font(.subheadline)
         .foregroundStyle(tint)
-        .padding(.leading, token == nil ? 10 : 8)
-        .padding(.trailing, 5)
-        .padding(.vertical, 4)
+        .padding(.leading, token == nil ? 8 : 7)
+        .padding(.trailing, 4)
+        .padding(.vertical, 3)
         .background(Capsule().fill(token == nil ? Color.primary.opacity(0.06) : tint.opacity(0.16)))
         .overlay(Capsule().strokeBorder(token == nil ? Color.primary.opacity(0.15) : tint.opacity(0.35),
                                         style: StrokeStyle(lineWidth: 1, dash: token == nil ? [3, 2] : [])))
@@ -901,8 +905,9 @@ struct NamePicker: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4)
+        .font(.subheadline)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
         .background(Capsule().strokeBorder(Color.accentColor.opacity(0.5), lineWidth: 1))
     }
 
