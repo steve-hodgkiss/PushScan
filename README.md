@@ -3,8 +3,8 @@
 PushScan is a small Mac menu bar app that gets the Scan button on a Brother printer working again.
 
 Brother's own iPrint&Scan Push Scan Tool is Intel-only, so it needs Rosetta on a newer Mac. PushScan
-does the same job natively on Apple silicon. Press Scan on the printer, pick your Mac, and the scan
-turns up in a folder.
+does the same job natively on Apple silicon, and you don't need any of Brother's software installed.
+Press Scan on the printer, pick your Mac, and the scan turns up in a folder.
 
 Documents are saved as searchable PDFs. Pages scanned upside down are turned the right way up, and
 the file is named after what's in it if your Mac has Apple Intelligence. Photos are saved as JPEG or
