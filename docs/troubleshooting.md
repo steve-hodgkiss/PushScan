@@ -1,7 +1,15 @@
 # Troubleshooting
 
-It's worth looking at the log first. Choose Open Log from the PushScan menu. Every registration, button
-press and scan is in there, usually with a reason if something failed.
+It's worth looking at the log first. Click Open Log on the Printer tab in Settings. Every
+registration, button press and scan is in there, usually with a reason if something failed.
+
+If the printer itself was the problem, the log also shows the last few messages PushScan sent it and
+what came back. Please include those if you open an issue.
+
+## The menu bar icon has a red box
+
+PushScan hasn't been able to find the printer for a minute or more. It may just be switched off. The box
+goes back to normal once the printer is found again.
 
 ## My Mac isn't listed on the printer
 
@@ -25,7 +33,7 @@ Choose the printer again on the Printer tab.
 
 ## It says it isn't allowed to save
 
-Pick the folder again with the Choose… button in Settings, then scan again.
+Pick the folder again with the Choose… button on the General tab in Settings, then scan again.
 
 ## The scan is cropped in the wrong place
 

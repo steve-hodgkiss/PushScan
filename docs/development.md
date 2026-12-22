@@ -13,7 +13,9 @@ ditto ~/Library/Caches/PushScan-build/PushScan.app /Applications/PushScan.app
 open /Applications/PushScan.app
 ```
 
-`./make-dmg.sh` builds it and packages it as `PushScan-<version>.dmg`.
+`./make-dmg.sh` builds it and packages it as `PushScan-<version>.dmg`. It lays out the DMG's window
+through Finder, so the first time you run it macOS asks whether Terminal may control Finder. If you
+say no you still get a DMG, just without the background and tidy icons.
 
 The app is built in Caches because iCloud Drive adds attributes to files that break code signing. The
 version number is in `build.sh`, in the Info.plist section.
@@ -28,9 +30,10 @@ version number is in `build.sh`, in the Info.plist section.
 | `Discovery.swift` | Finds printers and keeps the Mac on the printer's list |
 | `AutoSize.swift` | Works out the paper size |
 | `Folders.swift` | Permission to save in the folders you've chosen |
-| `App.swift` | The menu and the Settings window |
+| `App.swift` | The menu, the Settings window and the About window |
 | `PushScan.entitlements` | What the sandbox allows |
 | `make-icon.swift` | Draws the icon |
+| `make-dmg-background.swift` | Draws the DMG window's background (`--preview` adds the icons, to check the layout) |
 
 ## Signing
 

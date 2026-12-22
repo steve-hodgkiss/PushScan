@@ -3,8 +3,10 @@
 PushScan is a small Mac menu bar app that gets the Scan button on a Brother printer working again.
 
 Brother's own iPrint&Scan Push Scan Tool is Intel-only, so it needs Rosetta on a newer Mac. PushScan
-does the same job natively on Apple silicon. Press Scan on the printer, pick your Mac, and the scan
-turns up in a folder.
+does the same job natively on Apple silicon, and you don't need any of Brother's software installed.
+Press Scan on the printer, pick your Mac, and the scan turns up in a folder.
+
+<img src="docs/screenshot.png" width="540" alt="PushScan's Settings window on the General tab, showing the scans folder and the file name made up of Name, Date and Time">
 
 Documents are saved as searchable PDFs. Pages scanned upside down are turned the right way up, and
 the file is named after what's in it if your Mac has Apple Intelligence. Photos are saved as JPEG or
@@ -41,11 +43,11 @@ in Settings, on the Printer tab.
 
 ## Scanning
 
-On the printer, choose Scan, then Scan to PC, then your Mac's name. File, OCR and Email give you a
-PDF, and Image gives you a photo.
+On the printer, choose Scan, then Scan to PC, then your Mac's name. File and Email give you a PDF,
+OCR gives you a searchable PDF and a text file of what's on the page, and Image gives you a photo.
 
 You can also start a scan from the Mac: click the PushScan icon in the menu bar and choose
-Scan Document or Scan Photo.
+Scan to File or Scan to Image.
 
 ## More information
 
@@ -62,14 +64,14 @@ Have a look at [Troubleshooting](docs/troubleshooting.md) and the
 [open a new issue](https://github.com/steve-hodgkiss/PushScan/issues/new) and tell me:
 
 - which printer you have
-- your macOS and PushScan versions (PushScan's is in Settings, on the General tab)
+- your macOS and PushScan versions (choose About PushScan from the menu bar icon)
 - what you did and what went wrong
 - whether you started the scan from the printer or the Mac
 
-The log usually helps too. Choose Open Log from the PushScan menu and copy the lines from around the
-time it happened. Issues are public, and the log includes file names, folder paths, your Mac's name
-and network addresses, so take out anything you'd rather keep to yourself. Please don't attach scans
-of personal documents.
+The log usually helps too. Click Open Log on the Printer tab in Settings and copy the lines from
+around the time it happened. Issues are public, and the log includes file names, folder paths, your
+Mac's name and network addresses, so take out anything you'd rather keep to yourself. Please don't
+attach scans of personal documents.
 
 If you've found a security problem, don't open an issue. Use "Report a vulnerability" on the
 [Security tab](https://github.com/steve-hodgkiss/PushScan/security) so it stays private until it's

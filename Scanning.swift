@@ -44,9 +44,12 @@ func rotateLogIfNeeded(limit: Int = 5 << 20) {
 
 /// What's being scanned. Each preset has its own scan and save settings.
 /// On the printer, File, OCR and Email use Document; Image uses Photo.
+/// The raw values name the stored settings, so they stay as they are; `title` is what's shown,
+/// using the printer's own words.
 enum Preset: String, CaseIterable, Identifiable {
     case document = "Document", photo = "Photo"
     var id: String { rawValue }
+    var title: String { self == .document ? "File" : "Image" }
 
     /// The settings key for this preset, e.g. "Document.Resolution".
     func key(_ name: String) -> String { "\(rawValue).\(name)" }
@@ -58,13 +61,17 @@ enum Preset: String, CaseIterable, Identifiable {
 enum PresetKey {
     static let colour = "Colour", resolution = "Resolution", paper = "Paper", format = "Format"
     static let quality = "Quality", searchable = "Searchable", turnUpright = "TurnUpright"
-    static let folder = "Folder", prefix = "Prefix", smartName = "SmartName"
+    static let folder = "Folder", pattern = "NamePattern", counter = "NameCounter"
+    /// Before 1.9: a fixed name, and whether to name documents from their contents.
+    static let prefix = "Prefix", smartName = "SmartName"
 }
 
 /// Settings shared by both presets.
 enum Key {
     static let printerHost = "PrinterHost", printerService = "PrinterService", displayName = "DisplayName"
-    static let addDate = "AddDate", afterScan = "AfterScan", notify = "Notify", menuBarIcon = "ShowMenuBarIcon"
+    /// Before 1.9: whether to add the date and time to every file name.
+    static let addDate = "AddDate"
+    static let afterScan = "AfterScan", notify = "Notify", menuBarIcon = "ShowMenuBarIcon"
 }
 
 enum Settings {
@@ -75,7 +82,6 @@ enum Settings {
         d.register(defaults: [
             Key.printerHost: "",
             Key.displayName: String((Host.current().localizedName ?? "Mac").prefix(15)),
-            Key.addDate: true,
             Key.afterScan: "open",
             Key.notify: true,
             Key.menuBarIcon: true,
@@ -88,8 +94,7 @@ enum Settings {
             doc.key(PresetKey.searchable): true,
             doc.key(PresetKey.turnUpright): true,
             doc.key(PresetKey.folder): "~/Documents/Scans",
-            doc.key(PresetKey.prefix): "Scan",
-            doc.key(PresetKey.smartName): true,
+            doc.key(PresetKey.pattern): NamePattern.defaultPattern,
 
             photo.key(PresetKey.colour): true,
             photo.key(PresetKey.resolution): 600,
@@ -99,29 +104,27 @@ enum Settings {
             photo.key(PresetKey.searchable): false,
             photo.key(PresetKey.turnUpright): false,
             photo.key(PresetKey.folder): "~/Documents/Scans",
-            photo.key(PresetKey.prefix): "Photo",
         ])
-        migrateOldSettings()
+        migrateToNamePatterns()
     }
 
-    /// Version 1.1 had one set of scan settings; carry them over to the Document preset.
-    private static func migrateOldSettings() {
-        let moves: [(String, String)] = [
-            ("Colour", Preset.document.key(PresetKey.colour)),
-            ("Resolution", Preset.document.key(PresetKey.resolution)),
-            ("PaperSize", Preset.document.key(PresetKey.paper)),
-            ("SearchablePDFs", Preset.document.key(PresetKey.searchable)),
-            ("TurnUpright", Preset.document.key(PresetKey.turnUpright)),
-            ("NamePrefix", Preset.document.key(PresetKey.prefix)),
-            ("OutputFolder", Preset.document.key(PresetKey.folder)),
-        ]
-        for (old, new) in moves {
-            guard let value = d.object(forKey: old) else { continue }
-            d.set(value, forKey: new)
-            if old == "OutputFolder" { d.set(value, forKey: Preset.photo.key(PresetKey.folder)) }
-            d.removeObject(forKey: old)
+    /// 1.9 replaced the fixed name, "Name it from the contents" and "Add the date and time"
+    /// with a name pattern per preset. Build each pattern from the old settings, if any were changed.
+    private static func migrateToNamePatterns() {
+        let stored = d.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "local.pushscan.agent") ?? [:]
+        let oldKeys = [Key.addDate] + Preset.allCases.flatMap { [$0.key(PresetKey.prefix), $0.key(PresetKey.smartName)] }
+        guard oldKeys.contains(where: { stored[$0] != nil }) else { return }
+        let addDate = stored[Key.addDate] as? Bool ?? true
+        // One pattern for both now: {{name}} gives "Photo" for Image scans, as before.
+        let p = Preset.document
+        if stored[p.key(PresetKey.pattern)] == nil {
+            let prefix = nonEmpty(stored[p.key(PresetKey.prefix)] as? String) ?? "Scan"
+            let smart = stored[p.key(PresetKey.smartName)] as? Bool ?? true
+            let pattern = (smart ? "{{name}}" : prefix) + (addDate ? " {{date}} at {{time}}" : "")
+            d.set(pattern, forKey: p.key(PresetKey.pattern))
+            log("File names now use the pattern “\(pattern)”.")
         }
-        d.removeObject(forKey: "FileFormat")
+        for key in oldKeys { d.removeObject(forKey: key) }
     }
 
     /// The printer's address, or "" until one is found or chosen.
@@ -132,13 +135,22 @@ enum Settings {
         return String(raw.filter { $0 != ";" && $0 != "\"" && $0 != "=" }.prefix(15))
     }
 
-    /// The preset's scan folder. "~" means the real home folder, not the app's container.
+    /// The scan folder. "~" means the real home folder, not the app's container.
+    /// Since 1.9 File and Image scans share one folder, one name pattern and one counter,
+    /// all stored under the Document keys; the parameter is kept so callers needn't care.
     static func folder(_ p: Preset) -> URL {
-        URL(fileURLWithPath: expandHome(nonEmpty(d.string(forKey: p.key(PresetKey.folder))) ?? "~/Documents/Scans"))
+        URL(fileURLWithPath: expandHome(nonEmpty(d.string(forKey: Preset.document.key(PresetKey.folder))) ?? "~/Documents/Scans"))
     }
-    static func prefix(_ p: Preset) -> String {
-        let raw = nonEmpty(d.string(forKey: p.key(PresetKey.prefix))) ?? p.rawValue
-        return raw.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+    static var pattern: String {
+        nonEmpty(d.string(forKey: Preset.document.key(PresetKey.pattern))) ?? NamePattern.defaultPattern
+    }
+    /// The number {{n}} gives the next scan (starting at 1).
+    static var nextNumber: Int { max(1, d.integer(forKey: Preset.document.key(PresetKey.counter))) }
+    /// Uses up the next number and returns it.
+    static func takeNumber() -> Int {
+        let n = nextNumber
+        d.set(n + 1, forKey: Preset.document.key(PresetKey.counter))
+        return n
     }
     /// "pdf", "jpeg" or "png". Documents are always PDF.
     static func format(_ p: Preset) -> String { p == .document ? "pdf" : (d.string(forKey: p.key(PresetKey.format)) ?? "jpeg") }
@@ -160,7 +172,7 @@ enum Settings {
                            colour: d.bool(forKey: p.key(PresetKey.colour)), paper: paper)
     }
 
-    private static func nonEmpty(_ s: String?) -> String? {
+    fileprivate static func nonEmpty(_ s: String?) -> String? {
         guard let t = s?.trimmingCharacters(in: .whitespaces), !t.isEmpty else { return nil }
         return t
     }
@@ -172,11 +184,15 @@ final class AppState: ObservableObject {
     static let shared = AppState()
     @Published var status = "Starting…"
     @Published var printerReady = false
+    /// The printer hasn't been found for a while (see `printerLostDelay`), so the menu bar icon shows it.
+    @Published var printerLost = false
     @Published var scanning = false
     /// 0–1 while scanning: receiving the page fills 90%, saving (and OCR) the rest.
     @Published var progress = 0.0
     @Published var lastScan: URL?
 }
+
+let printerLostDelay = 60
 
 func onMain(_ work: @escaping (AppState) -> Void) {
     DispatchQueue.main.async { work(AppState.shared) }
@@ -203,7 +219,10 @@ func register(force: Bool = false) {
         let problem = host.isEmpty ? "No printer chosen yet: use Find Printers in Settings." : registerWithPrinter(host: host, name: name)
         if problem == nil { TrustedPrinter.set(resolveIPv4(host)) }
         let message = problem ?? "Registered \"\(name)\" with the printer at \(host)."
-        if force || message != lastRegistrationMessage { log(message) }
+        if force || message != lastRegistrationMessage {
+            log(message)
+            if problem != nil { PrinterTrace.registration.writeToLog() }
+        }
         lastRegistrationMessage = message
         onMain { state in
             state.printerReady = problem == nil
@@ -224,12 +243,37 @@ func register(force: Bool = false) {
 let scanQueue = DispatchQueue(label: "scan")
 private let scanLock = NSLock()
 private var scanInProgress = false
+private var pressWaiting = false
+/// How long a button press waits for the scan before it. After this the page may have been taken away.
+private let longestWait: TimeInterval = 120
 
 /// Scans and saves with a preset. `button` is the printer function pressed (FILE, IMAGE, OCR,
 /// EMAIL), or nil when the scan was started from the Mac.
 func startScan(_ preset: Preset, button: String? = nil, printerIP: String? = nil, interactive: Bool = true) {
     scanLock.lock()
-    if scanInProgress { scanLock.unlock(); return }
+    if scanInProgress {
+        // A press on the printer waits its turn, one at a time so pressing twice doesn't scan twice.
+        let wait = button != nil && interactive && !pressWaiting
+        if wait { pressWaiting = true }
+        scanLock.unlock()
+        guard let button, wait else { log("Already scanning, so that was ignored."); return }
+        log("Scan button pressed: \(button). It'll start when the current scan has finished.")
+        let pressed = Date()
+        scanQueue.async {
+            // The scan before this one has finished by now.
+            scanLock.lock(); pressWaiting = false; scanLock.unlock()
+            guard Date().timeIntervalSince(pressed) <= longestWait else {
+                log("The \(button) button was pressed too long ago, so it wasn't scanned.")
+                notify(title: "Scan not started", body: "The scan before it took too long. Press Scan on the printer again.", file: nil)
+                return
+            }
+            // On this queue already, so nothing else can have started in between except from here.
+            scanLock.lock(); scanInProgress = true; scanLock.unlock()
+            runScan(preset, button: button, printerIP: printerIP, interactive: true)
+            scanLock.lock(); scanInProgress = false; scanLock.unlock()
+        }
+        return
+    }
     scanInProgress = true
     scanLock.unlock()
 
@@ -242,29 +286,33 @@ func startScan(_ preset: Preset, button: String? = nil, printerIP: String? = nil
 
 private func runScan(_ preset: Preset, button: String?, printerIP: String?, interactive: Bool) {
     log((button.map { "Scan button pressed: \($0)" } ?? "Scan started from the Mac") + " (\(preset.rawValue))")
-    onMain { $0.progress = 0; $0.scanning = true; $0.status = "Scanning \(preset.rawValue.lowercased())…" }
+    onMain { $0.progress = 0; $0.scanning = true; $0.status = "Scanning to \(preset.title.lowercased())…" }
     let progress: (Double) -> Void = { fraction in onMain { $0.progress = fraction * 0.9 } }
+    var printerFailed = false
     do {
         guard let ip = printerIP ?? resolveIPv4(Settings.printerHost) ?? rediscoverPrinter().flatMap(resolveIPv4) else {
             throw ScanError(description: Settings.printerHost.isEmpty ? "No printer chosen yet: use Find Printers in Settings."
                                                                       : "Can't find the printer at \(Settings.printerHost).")
         }
         let options = Settings.options(preset)
+        printerFailed = true   // until the scan has arrived
         let result: (pages: [Data], dpi: Int)
         do {
             result = try brotherScan(printerIP: ip, options: options, progress: progress)
         } catch let error as ScanError where error.description.contains("stopped responding") && button == nil {
             // Usually the printer is still finishing a previous scan: wait and try once more.
             log("\(error) Trying again…")
+            PrinterTrace.scan.writeToLog()
             Thread.sleep(forTimeInterval: 5)
             result = try brotherScan(printerIP: ip, options: options, progress: progress)
         }
+        printerFailed = false
         onMain { $0.progress = 0.92 }
         var pages = result.pages
         if Settings.autoSize(preset) {
             pages = pages.enumerated().map { i, page in
                 guard let crop = autoCropped(page, dpi: result.dpi, mode: preset == .photo ? .photo : .document) else {
-                    log("Page \(i + 1): kept the whole glass (no edges found, or it fills the glass).")
+                    log("Page \(i + 1): kept the whole glass (no clear edges found, or it fills the glass).")
                     return page
                 }
                 log("Page \(i + 1): detected \(crop.size).")
@@ -282,6 +330,7 @@ private func runScan(_ preset: Preset, button: String?, printerIP: String?, inte
         if interactive { afterScan(url, button: button, pages: n) }
     } catch {
         log("Scan failed: \(error)")
+        if printerFailed { PrinterTrace.scan.writeToLog() }
         onMain { $0.scanning = false; $0.status = "Scan failed: \(error)" }
         if interactive { notify(title: "Scan failed", body: "\(error)", file: nil) }
     }
@@ -289,16 +338,52 @@ private func runScan(_ preset: Preset, button: String?, printerIP: String?, inte
 
 // MARK: - Saving
 
-func timestamp(_ date: Date = Date()) -> String {
-    let f = DateFormatter()
-    f.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
-    return f.string(from: date)
-}
+/// File names built from a pattern such as "{{name}} {{date}} at {{time}}".
+enum NamePattern {
+    /// The variables, with the label and description shown in Settings.
+    static let variables: [(token: String, label: String, help: String)] = [
+        ("{{name}}", "Name", "For documents, what the page is, such as “Amazon Order”, worked out by Apple Intelligence on this Mac (“Scan” if it can't tell). For images, “Photo”."),
+        ("{{date}}", "Date", "The date of the scan, such as 2026-12-19."),
+        ("{{time}}", "Time", "The time of the scan, such as 11-40-12."),
+        ("{{button}}", "Button", "File, OCR, Email or Image: the option chosen on the printer."),
+        ("{{n}}", "Number", "A number that goes up by one with each scan: 001, 002 and so on."),
+    ]
 
-/// The file name a scan would get, without the folder; used for the preview in Settings.
-func exampleName(_ preset: Preset) -> String {
-    let base = Settings.d.bool(forKey: Key.addDate) ? "\(Settings.prefix(preset)) \(timestamp())" : Settings.prefix(preset)
-    return "\(base).\(Settings.format(preset) == "jpeg" ? "jpg" : Settings.format(preset))"
+    static let defaultPattern = "{{name}} {{date}} at {{time}}"
+
+    private static let token = try! NSRegularExpression(pattern: "\\{\\{\\s*([A-Za-z]+)\\s*\\}\\}")
+
+    /// Whether the pattern uses a variable, e.g. uses("{{Name}} x", "name") is true.
+    static func uses(_ pattern: String, _ variable: String) -> Bool {
+        token.matches(in: pattern, range: NSRange(pattern.startIndex..., in: pattern))
+            .contains { Range($0.range(at: 1), in: pattern).map { pattern[$0].lowercased() } == variable }
+    }
+
+    /// Fills in the pattern and makes the result safe as a file name. Unknown variables are left as typed.
+    static func render(_ pattern: String, preset: Preset, name: String?, button: String?, number: Int, date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_GB_POSIX")
+        func formatted(_ format: String) -> String { f.dateFormat = format; return f.string(from: date) }
+        let values: [String: String] = [
+            "name": name ?? (preset == .document ? "Scan" : "Photo"),
+            "date": formatted("yyyy-MM-dd"),
+            "time": formatted("HH-mm-ss"),
+            "button": button.map { $0 == "OCR" ? "OCR" : $0.capitalized } ?? preset.title,
+            "n": String(format: "%03d", number),
+        ]
+        var out = pattern
+        for m in token.matches(in: pattern, range: NSRange(pattern.startIndex..., in: pattern)).reversed() {
+            guard let whole = Range(m.range, in: out), let key = Range(m.range(at: 1), in: pattern),
+                  let value = values[pattern[key].lowercased()] else { continue }
+            out.replaceSubrange(whole, with: value)
+        }
+        // No folders, colons or hidden files; tidy the spaces; keep it a sensible length.
+        out = out.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        out = out.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        while out.hasPrefix(".") { out.removeFirst() }
+        out = String(out.prefix(200)).trimmingCharacters(in: .whitespaces)
+        return out.isEmpty ? (preset == .document ? "Scan" : "Photo") : out
+    }
 }
 
 /// A file URL in the folder that doesn't overwrite anything.
@@ -315,24 +400,26 @@ private func freshURL(_ folder: URL, _ base: String, _ ext: String) -> URL {
 /// JPEG quality used for "Smaller files". The scanner's own JPEGs are about twice this size.
 private let smallerQuality = 0.6
 
-/// Saves the pages with the preset's settings. OCR always makes a searchable PDF.
+/// Saves the pages with the preset's settings. OCR always makes a searchable PDF, and also a
+/// plain text file of what it read beside it; the text file is the one returned (and opened).
 func save(_ pages: [Data], dpi: Int, preset: Preset, button: String?) throws -> URL {
     let folder = Settings.folder(preset)
     guard FolderAccess.canWrite(preset) else {
         DispatchQueue.main.async { FolderAccess.askIfNeeded() }
         throw ScanError(description: "PushScan isn't allowed to save in \(displayPath(folder.path)) yet. "
-                        + "Choose the folder in Settings → \(preset.rawValue), then scan again.")
+                        + "Choose the folder in Settings → \(preset.title), then scan again.")
     }
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let format = Settings.format(preset)
     let smaller = Settings.smaller(preset)
     let searchable = format == "pdf" && (button == "OCR" || Settings.flag(preset, PresetKey.searchable))
     let turnUpright = Settings.flag(preset, PresetKey.turnUpright)
-    var prefix = Settings.prefix(preset)
+    let pattern = Settings.pattern
+    var contentName: String?
 
     // Name documents from what's on the first page, using Apple's on-device model.
     var firstPageText: RecognisedText?
-    if format == "pdf" && Settings.flag(preset, PresetKey.smartName),
+    if format == "pdf" && NamePattern.uses(pattern, "name"),
        let source = CGImageSourceCreateWithData(pages[0] as CFData, nil),
        let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
         onMain { $0.status = "Reading the document…" }
@@ -340,14 +427,26 @@ func save(_ pages: [Data], dpi: Int, preset: Preset, button: String?) throws -> 
         firstPageText = text
         if let name = suggestName(for: text.lines.map(\.text).joined(separator: "\n")) {
             log("Named it “\(name)” from its contents.")
-            prefix = name
+            contentName = name
         }
     }
-    let base = Settings.d.bool(forKey: Key.addDate) ? "\(prefix) \(timestamp())" : prefix
+    let number = NamePattern.uses(pattern, "n") ? Settings.takeNumber() : 0
+    let base = NamePattern.render(pattern, preset: preset, name: contentName, button: button, number: number, date: Date())
 
     if format == "pdf" {
-        return try savePDF(pages, dpi: dpi, searchable: searchable, turnUpright: turnUpright, smaller: smaller,
-                           firstPageText: firstPageText, to: freshURL(folder, base, "pdf"))
+        let saved = try savePDF(pages, dpi: dpi, searchable: searchable, turnUpright: turnUpright, smaller: smaller,
+                                firstPageText: firstPageText, to: freshURL(folder, base, "pdf"))
+        guard button == "OCR" else { return saved.url }
+        let text = saved.pageTexts.map(plainText).joined(separator: "\n\n")
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            log("No text found on the page, so no text file was made.")
+            return saved.url
+        }
+        var textURL = saved.url.deletingPathExtension().appendingPathExtension("txt")
+        if FileManager.default.fileExists(atPath: textURL.path) { textURL = freshURL(folder, base, "txt") }
+        try (text + "\n").write(to: textURL, atomically: true, encoding: .utf8)
+        log("Saved the text to \(textURL.path)")
+        return textURL
     }
 
     var first: URL?
@@ -412,12 +511,13 @@ private func rotated180(_ image: CGImage) -> CGImage {
 /// When searchable, each page gets an invisible text layer from Vision's text recognition.
 /// Pages scanned upside down are turned the right way up (always when searchable).
 private func savePDF(_ pages: [Data], dpi: Int, searchable: Bool, turnUpright: Bool, smaller: Bool,
-                     firstPageText: RecognisedText? = nil, to url: URL) throws -> URL {
+                     firstPageText: RecognisedText? = nil, to url: URL) throws -> (url: URL, pageTexts: [RecognisedText]) {
     guard let context = CGContext(url as CFURL, mediaBox: nil, nil) else {
         throw ScanError(description: "Couldn't create \(url.lastPathComponent).")
     }
     if searchable { onMain { $0.status = "Recognising text…" } }
     var drawn = 0
+    var pageTexts: [RecognisedText] = []
     for page in pages {
         guard let source = CGImageSourceCreateWithData(page as CFData, nil),
               let scanned = CGImageSourceCreateImageAtIndex(source, 0, nil) else { continue }
@@ -434,7 +534,10 @@ private func savePDF(_ pages: [Data], dpi: Int, searchable: Bool, turnUpright: B
         }
         context.draw(image, in: box)
         context.restoreGState()
-        if searchable, let text { drawInvisibleText(text.lines, in: box, context: context) }
+        if searchable, let text {
+            drawInvisibleText(text.lines, in: box, context: context)
+            pageTexts.append(text)
+        }
         context.endPage()
         drawn += 1
     }
@@ -443,12 +546,28 @@ private func savePDF(_ pages: [Data], dpi: Int, searchable: Bool, turnUpright: B
         try? FileManager.default.removeItem(at: url)
         throw ScanError(description: "Couldn't read the scanned pages.")
     }
-    return url
+    return (url, pageTexts)
+}
+
+/// A page's recognised lines as plain text in reading order: top to bottom, and left to
+/// right for lines that sit side by side (columns of a table, a date opposite an address).
+func plainText(_ page: RecognisedText) -> String {
+    let lines = page.lines.sorted { $0.box.midY > $1.box.midY }
+    var rows: [[(text: String, box: CGRect)]] = []
+    for line in lines {
+        if let last = rows.last?.last, abs(last.box.midY - line.box.midY) < min(last.box.height, line.box.height) / 2 {
+            rows[rows.count - 1].append(line)
+        } else {
+            rows.append([line])
+        }
+    }
+    return rows.map { $0.sorted { $0.box.minX < $1.box.minX }.map(\.text).joined(separator: "    ") }
+        .joined(separator: "\n")
 }
 
 // MARK: - Naming from the contents
 
-/// A short name such as "zooplus Order" for a document's text, from Apple's on-device model
+/// A short name such as "Amazon Order" for a document's text, from Apple's on-device model
 /// (macOS 26 with Apple Intelligence). Nil when there's too little text or the model isn't available.
 func suggestName(for text: String) -> String? {
     let text = String(text.prefix(2000))
@@ -461,7 +580,7 @@ func suggestName(for text: String) -> String? {
     }
     let instructions = """
         You name scanned letters and documents. Reply with only a short file name of 2 to 6 words: \
-        who it's from, then what it is. Examples: "zooplus Order", "HMRC Tax Code Notice", \
+        who it's from, then what it is. Examples: "Amazon Order", "HMRC Tax Code Notice", \
         "Thames Water Bill", "Dr Patel Appointment Letter". Use the organisation's name as written. \
         No dates, no quotes, no punctuation except hyphens, no file extension.
         """
