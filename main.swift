@@ -203,7 +203,11 @@ guard startListener() else {
     exit(0)
 }
 
-log("PushScan starting. Printer: \(Settings.printerHost.isEmpty ? "not chosen yet" : Settings.printerHost). Documents to \(Settings.folder(.document).path), photos to \(Settings.folder(.photo).path).")
+let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "(unknown version)"
+let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+let macOS = ProcessInfo.processInfo.operatingSystemVersion
+log("PushScan \(version) (\(build)) starting on macOS \(macOS.majorVersion).\(macOS.minorVersion).\(macOS.patchVersion).")
+log("Printer: \(Settings.printerHost.isEmpty ? "not chosen yet" : Settings.printerHost). Documents to \(Settings.folder(.document).path), photos to \(Settings.folder(.photo).path).")
 // Register once the app is running: finding the printer on the network needs the main run loop.
 DispatchQueue.main.async { register() }
 RegistrationKeeper.shared.start()

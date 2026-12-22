@@ -12,6 +12,48 @@ func show(_ bytes: [UInt8]) -> String {
     String(decoding: bytes.map { (32...126).contains($0) ? $0 : UInt8(ascii: ".") }, as: UTF8.self)
 }
 
+// MARK: - Recent messages, for the log when something fails
+
+/// The last few messages to and from the printer. They're only written to the log when a scan or a
+/// registration fails, to help with models I can't test. Never holds any of the scanned page: image
+/// data is only counted.
+final class PrinterTrace {
+    static let scan = PrinterTrace()            // only used on the scan queue
+    static let registration = PrinterTrace()    // only used on the registration queue
+
+    private var lines: [String] = []
+    private var started = Date()
+    private let limit = 40
+
+    func start() { lines = []; started = Date() }
+
+    func note(_ line: String) {
+        lines.append(String(format: "  +%.1f s  ", Date().timeIntervalSince(started)) + line)
+        if lines.count > limit { lines.removeFirst(lines.count - limit) }
+    }
+
+    func writeToLog() {
+        guard !lines.isEmpty else { return }
+        log("Last messages to and from the printer:\n" + lines.joined(separator: "\n"))
+        lines = []
+    }
+
+    /// A short reply as text, or as its first few bytes in hex if it isn't mostly text.
+    static func describe(_ bytes: [UInt8]) -> String {
+        guard !bytes.isEmpty else { return "nothing" }
+        let readable = bytes.filter { (32...126).contains($0) || $0 == 0x0a || $0 == 0x0d }.count
+        let size = "\(bytes.count) byte\(bytes.count == 1 ? "" : "s")"
+        if bytes.count > 3, readable * 10 >= bytes.count * 6 {
+            return "“\(show(Array(bytes.prefix(200))))”\(bytes.count > 200 ? "…" : "") (\(size))"
+        }
+        return hex(bytes.prefix(12)) + (bytes.count > 12 ? "…" : "") + " (\(size))"
+    }
+
+    static func hex(_ bytes: some Sequence<UInt8>) -> String {
+        bytes.map { String(format: "%02X", $0) }.joined(separator: " ")
+    }
+}
+
 // MARK: - Addresses
 
 func resolveIPv4(_ host: String) -> String? {
@@ -111,16 +153,18 @@ enum BER {
     static func intValue(_ b: [UInt8]) -> Int { b.reduce(0) { $0 << 8 | Int($1) } }
 }
 
-/// Sends an SNMP v1 SetRequest with one string value; true if the printer accepted it.
-func snmpSet(ip: String, community: String, oid: String, value: String) -> Bool {
+/// Sends an SNMP v1 SetRequest with one string value. Returns nil if the printer accepted it, or
+/// what happened instead.
+func snmpSet(ip: String, community: String, oid: String, value: String) -> String? {
     let requestID = Int.random(in: 1...0x7fff_ffff)
     let varbind = BER.tlv(0x30, BER.oid(oid) + BER.string(value))
     let pdu = BER.tlv(0xA3, BER.integer(requestID) + BER.integer(0) + BER.integer(0) + BER.tlv(0x30, varbind))
     let packet = BER.tlv(0x30, BER.integer(0) + BER.string(community) + pdu)
 
     let fd = socket(AF_INET, SOCK_DGRAM, 0)
-    guard fd >= 0 else { return false }
+    guard fd >= 0 else { return "couldn't open a socket" }
     defer { close(fd) }
+    var problem = "no reply"
     var timeout = timeval(tv_sec: 3, tv_usec: 0)
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
     var addr = socketAddress(ip, 161)
@@ -131,22 +175,24 @@ func snmpSet(ip: String, community: String, oid: String, value: String) -> Bool 
                 sendto(fd, packet, packet.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
             }
         }
-        guard sent == packet.count else { continue }
+        guard sent == packet.count else { problem = "couldn't send: \(String(cString: strerror(errno)))"; continue }
         var buf = [UInt8](repeating: 0, count: 1500)
         let n = recv(fd, &buf, buf.count, 0)
-        guard n > 0 else { continue }
+        guard n > 0 else { problem = "no reply"; continue }
 
+        let unexpected = "unexpected reply: \(PrinterTrace.describe(Array(buf[0..<n])))"
         var outer = BER.Reader(Array(buf[0..<n]))
-        guard let message = outer.next(), message.tag == 0x30 else { return false }
+        guard let message = outer.next(), message.tag == 0x30 else { return unexpected }
         var fields = BER.Reader(message.value)
         _ = fields.next()   // version
         _ = fields.next()   // community
-        guard let response = fields.next(), response.tag == 0xA2 else { return false }
+        guard let response = fields.next(), response.tag == 0xA2 else { return unexpected }
         var r = BER.Reader(response.value)
-        guard let id = r.next(), BER.intValue(id.value) == requestID, let error = r.next() else { continue }
-        return BER.intValue(error.value) == 0
+        guard let id = r.next(), BER.intValue(id.value) == requestID, let error = r.next() else { problem = unexpected; continue }
+        let status = BER.intValue(error.value)
+        return status == 0 ? nil : "refused, SNMP error \(status)"
     }
-    return false
+    return problem
 }
 
 // MARK: - Which printer to trust
@@ -169,14 +215,16 @@ let buttonFunctions: [(name: String, appNum: Int)] = [("IMAGE", 1), ("OCR", 3), 
 /// Tells the printer to list this Mac under "Scan to PC". Registrations last 6 minutes.
 /// Returns nil on success, or a message saying what went wrong.
 func registerWithPrinter(host: String, name: String) -> String? {
+    let trace = PrinterTrace.registration
+    trace.start()
     guard let printerIP = resolveIPv4(host) else { return "Can't find the printer at \(host)." }
     guard let myIP = localIP(toward: printerIP) else { return "No network route to the printer at \(printerIP)." }
     var failed: [String] = []
     for f in buttonFunctions {
         let value = "TYPE=BR;BUTTON=SCAN;USER=\"\(name)\";FUNC=\(f.name);HOST=\(myIP):\(listenPort);APPNUM=\(f.appNum);DURATION=360;CC=1;"
-        if !snmpSet(ip: printerIP, community: "internal", oid: "1.3.6.1.4.1.2435.2.3.9.2.11.1.1.0", value: value) {
-            failed.append(f.name)
-        }
+        let problem = snmpSet(ip: printerIP, community: "internal", oid: "1.3.6.1.4.1.2435.2.3.9.2.11.1.1.0", value: value)
+        trace.note("Sent: \(value) Answer: \(problem ?? "accepted")")
+        if problem != nil { failed.append(f.name) }
     }
     return failed.isEmpty ? nil : "The printer at \(printerIP) didn't accept the registration."
 }
@@ -187,6 +235,7 @@ func registerWithPrinter(host: String, name: String) -> String? {
 final class BrotherConnection {
     let fd: Int32
     var buffer: [UInt8] = []
+    private let trace = PrinterTrace.scan
 
     init(ip: String, port: UInt16) throws {
         var lastError = "unknown"
@@ -196,7 +245,7 @@ final class BrotherConnection {
             let ok = withUnsafePointer(to: &addr) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
             }
-            if ok == 0 { fd = s; return }
+            if ok == 0 { fd = s; trace.note("Connected to \(ip) port \(port)"); return }
             lastError = String(cString: strerror(errno))
             close(s)
             Thread.sleep(forTimeInterval: 0.2 * Double(attempt + 1))
@@ -221,7 +270,10 @@ final class BrotherConnection {
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         var chunk = [UInt8](repeating: 0, count: 65536)
         let n = recv(fd, &chunk, chunk.count, 0)
-        guard n > 0 else { return false }
+        guard n > 0 else {
+            trace.note(n == 0 ? "The printer closed the connection" : "Nothing more within \(timeout) s")
+            return false
+        }
         buffer += chunk[0..<n]
         return true
     }
@@ -230,9 +282,11 @@ final class BrotherConnection {
     func read(timeout: Int, what: String, until done: ([UInt8]) -> Bool) throws {
         while !done(buffer) {
             guard fill(timeout: timeout) else {
+                trace.note("Waiting for the \(what), had: \(PrinterTrace.describe(buffer))")
                 throw ScanError(description: "The printer stopped responding (\(what)).")
             }
         }
+        trace.note("Received \(what): \(PrinterTrace.describe(buffer))")
     }
 }
 
@@ -353,6 +407,8 @@ struct ScanOptions {
 /// `progress` is called with 0–1 as image data arrives (an estimate: the printer doesn't say how big the JPEG
 /// will be, so it uses the bytes per pixel of the last scan in the same colour mode).
 func brotherScan(printerIP: String, options: ScanOptions, progress: ((Double) -> Void)? = nil) throws -> (pages: [Data], dpi: Int) {
+    let trace = PrinterTrace.scan
+    trace.start()
     let conn = try BrotherConnection(ip: printerIP, port: 54921)
 
     // 1. Greeting: "+OK 200" (or "-NG 401" when busy).
@@ -367,13 +423,16 @@ func brotherScan(printerIP: String, options: ScanOptions, progress: ((Double) ->
     //    settings either way. Its replies can also lag one step behind (even across
     //    connections), so don't rely on what arrives here: take whatever comes.
     try conn.send([0x1b, 0x4b, 0x0a, 0x80])
-    conn.fill(timeout: 2)
+    trace.note("Sent ESC K")
+    if conn.fill(timeout: 2) { trace.note("Received: \(PrinterTrace.describe(conn.buffer))") }
     conn.buffer.removeAll()
 
     // 3. Resolution inquiry (ESC I). Reply: 00 LEN 00 "dpiX,dpiY,?,?,maxWidth,?,maxHeight," 00,
     //    possibly after a late status byte, so look for it rather than expect it first.
     let mode = options.colour ? "CGRAY" : "GRAY64"
-    try conn.send([0x1b, 0x49, 0x0a] + paramLines([("R", "\(options.dpi),\(options.dpi)"), ("M", mode), ("D", "SIN")]) + [0x80])
+    let inquiry = paramLines([("R", "\(options.dpi),\(options.dpi)"), ("M", mode), ("D", "SIN")])
+    try conn.send([0x1b, 0x49, 0x0a] + inquiry + [0x80])
+    trace.note("Sent ESC I: \(show(inquiry))")
     var reply: Range<Int>?
     try conn.read(timeout: 5, what: "resolution reply") { buffer in
         reply = findResolutionReply(buffer)
@@ -405,6 +464,7 @@ func brotherScan(printerIP: String, options: ScanOptions, progress: ((Double) ->
         ("A", "0,0,\(width),\(height)"), ("S", "NORMAL_SCAN"), ("P", "0"), ("G", "0"), ("L", "128"),
     ]
     try conn.send([0x1b, 0x58, 0x0a] + paramLines(start) + [0x80])
+    trace.note("Sent ESC X: \(show(paramLines(start)))")
     log("Scanning at \(dpiX) dpi, \(options.colour ? "colour" : "greyscale"), \(width)×\(height)…")
 
     // 5. Image stream. Each chunk has a 12-byte header:
@@ -414,6 +474,11 @@ func brotherScan(printerIP: String, options: ScanOptions, progress: ((Double) ->
     var page = Data()
     var inPage = false
     var total = 0
+    var chunks = 0, skipped = 0, sawStream = false
+    defer {
+        if skipped > 0 { trace.note("Skipped \(skipped) bytes before the first image data") }
+        if !page.isEmpty { trace.note("Stopped partway through page \(pages.count + 1), \(page.count) bytes in \(chunks) chunk\(chunks == 1 ? "" : "s")") }
+    }
     let ratioKey = "BytesPerPixel.\(options.colour ? "Colour" : "Grey").\(dpiX)"
     let ratio = UserDefaults.standard.double(forKey: ratioKey)
     let expected = Double(width * height) * (ratio > 0 ? ratio : (options.colour ? 0.35 : 0.15))
@@ -429,7 +494,12 @@ func brotherScan(printerIP: String, options: ScanOptions, progress: ((Double) ->
             continue
         }
         let id = conn.buffer[0]
-        if id == 0x80 { break }
+        if !sawStream {
+            // Only the size of a header, so none of the picture itself.
+            sawStream = true
+            trace.note("The scan data starts: \(PrinterTrace.hex(conn.buffer.prefix(12)))")
+        }
+        if id == 0x80 { trace.note("Received 80: no more pages"); break }
         if id == 0x64 {
             if conn.buffer.count < 12 { guard conn.fill(timeout: 30) else { break }; continue }
             let length = Int(conn.buffer[10]) | Int(conn.buffer[11]) << 8
@@ -437,6 +507,7 @@ func brotherScan(printerIP: String, options: ScanOptions, progress: ((Double) ->
             page.append(contentsOf: conn.buffer[12..<12 + length])
             conn.buffer.removeFirst(12 + length)
             inPage = true
+            chunks += 1
             guard page.count <= ScanLimits.maxPageBytes else {
                 throw ScanError(description: "The printer sent far more data than a page needs, so the scan was stopped.")
             }
@@ -448,6 +519,8 @@ func brotherScan(printerIP: String, options: ScanOptions, progress: ((Double) ->
             let b = conn.buffer
             let ten = b.count == 10 || b[10] == 0x80 || (b.count > 12 && (b[10] == 0x64 || b[10] == 0x82) && b[11] == 0x07 && b[12] == 0x00)
             conn.buffer.removeFirst(ten ? 10 : min(12, b.count))
+            trace.note("End of page \(pages.count + 1), \(page.count) bytes in \(chunks) chunk\(chunks == 1 ? "" : "s")")
+            chunks = 0
             if !page.isEmpty {
                 let clean = try checkScannedPage(page, maxWidth: width + 64, maxHeight: height + 64)
                 pages.append(clean)
@@ -470,9 +543,12 @@ func brotherScan(printerIP: String, options: ScanOptions, progress: ((Double) ->
         } else if !inPage && pages.isEmpty && page.isEmpty {
             // A stray byte before the first image (a late reply): skip it.
             conn.buffer.removeFirst()
+            skipped += 1
         } else if conn.buffer.count == 1 {
             throw ScanError(description: String(format: "The printer reported error 0x%02X.", id))
         } else {
+            // Just the first byte: what follows could be part of the picture.
+            trace.note(String(format: "Expected a header but got %02X, with %d bytes waiting", id, conn.buffer.count))
             throw ScanError(description: "The printer sent unexpected data.")
         }
     }

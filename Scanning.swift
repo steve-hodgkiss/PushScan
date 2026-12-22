@@ -215,7 +215,10 @@ func register(force: Bool = false) {
         let problem = host.isEmpty ? "No printer chosen yet: use Find Printers in Settings." : registerWithPrinter(host: host, name: name)
         if problem == nil { TrustedPrinter.set(resolveIPv4(host)) }
         let message = problem ?? "Registered \"\(name)\" with the printer at \(host)."
-        if force || message != lastRegistrationMessage { log(message) }
+        if force || message != lastRegistrationMessage {
+            log(message)
+            if problem != nil { PrinterTrace.registration.writeToLog() }
+        }
         lastRegistrationMessage = message
         onMain { state in
             state.printerReady = problem == nil
@@ -256,21 +259,25 @@ private func runScan(_ preset: Preset, button: String?, printerIP: String?, inte
     log((button.map { "Scan button pressed: \($0)" } ?? "Scan started from the Mac") + " (\(preset.rawValue))")
     onMain { $0.progress = 0; $0.scanning = true; $0.status = "Scanning to \(preset.title.lowercased())…" }
     let progress: (Double) -> Void = { fraction in onMain { $0.progress = fraction * 0.9 } }
+    var printerFailed = false
     do {
         guard let ip = printerIP ?? resolveIPv4(Settings.printerHost) ?? rediscoverPrinter().flatMap(resolveIPv4) else {
             throw ScanError(description: Settings.printerHost.isEmpty ? "No printer chosen yet: use Find Printers in Settings."
                                                                       : "Can't find the printer at \(Settings.printerHost).")
         }
         let options = Settings.options(preset)
+        printerFailed = true   // until the scan has arrived
         let result: (pages: [Data], dpi: Int)
         do {
             result = try brotherScan(printerIP: ip, options: options, progress: progress)
         } catch let error as ScanError where error.description.contains("stopped responding") && button == nil {
             // Usually the printer is still finishing a previous scan: wait and try once more.
             log("\(error) Trying again…")
+            PrinterTrace.scan.writeToLog()
             Thread.sleep(forTimeInterval: 5)
             result = try brotherScan(printerIP: ip, options: options, progress: progress)
         }
+        printerFailed = false
         onMain { $0.progress = 0.92 }
         var pages = result.pages
         if Settings.autoSize(preset) {
@@ -294,6 +301,7 @@ private func runScan(_ preset: Preset, button: String?, printerIP: String?, inte
         if interactive { afterScan(url, button: button, pages: n) }
     } catch {
         log("Scan failed: \(error)")
+        if printerFailed { PrinterTrace.scan.writeToLog() }
         onMain { $0.scanning = false; $0.status = "Scan failed: \(error)" }
         if interactive { notify(title: "Scan failed", body: "\(error)", file: nil) }
     }

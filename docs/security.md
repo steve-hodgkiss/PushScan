@@ -39,3 +39,6 @@ own private folder and the scan folders you've chosen. It can't read the rest of
 
 Settings and the log are kept in `~/Library/Containers/local.pushscan.agent/Data/Library/`. The log is
 limited to about 5 MB, after which it's moved to `PushScan.old.log` and a new one is started.
+
+When a scan or registration fails, the last few messages to and from the printer go in the log. They
+include your Mac's name and network address, but none of the scanned page.

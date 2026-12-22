@@ -3,6 +3,9 @@
 It's worth looking at the log first. Click Open Log on the Printer tab in Settings. Every
 registration, button press and scan is in there, usually with a reason if something failed.
 
+If the printer itself was the problem, the log also shows the last few messages PushScan sent it and
+what came back. Please include those if you open an issue.
+
 ## My Mac isn't listed on the printer
 
 Open Settings, go to the Printer tab and click Reconnect. If that doesn't do it:
