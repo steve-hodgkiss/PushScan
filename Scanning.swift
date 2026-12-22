@@ -239,12 +239,37 @@ func register(force: Bool = false) {
 let scanQueue = DispatchQueue(label: "scan")
 private let scanLock = NSLock()
 private var scanInProgress = false
+private var pressWaiting = false
+/// How long a button press waits for the scan before it. After this the page may have been taken away.
+private let longestWait: TimeInterval = 120
 
 /// Scans and saves with a preset. `button` is the printer function pressed (FILE, IMAGE, OCR,
 /// EMAIL), or nil when the scan was started from the Mac.
 func startScan(_ preset: Preset, button: String? = nil, printerIP: String? = nil, interactive: Bool = true) {
     scanLock.lock()
-    if scanInProgress { scanLock.unlock(); return }
+    if scanInProgress {
+        // A press on the printer waits its turn, one at a time so pressing twice doesn't scan twice.
+        let wait = button != nil && interactive && !pressWaiting
+        if wait { pressWaiting = true }
+        scanLock.unlock()
+        guard let button, wait else { log("Already scanning, so that was ignored."); return }
+        log("Scan button pressed: \(button). It'll start when the current scan has finished.")
+        let pressed = Date()
+        scanQueue.async {
+            // The scan before this one has finished by now.
+            scanLock.lock(); pressWaiting = false; scanLock.unlock()
+            guard Date().timeIntervalSince(pressed) <= longestWait else {
+                log("The \(button) button was pressed too long ago, so it wasn't scanned.")
+                notify(title: "Scan not started", body: "The scan before it took too long. Press Scan on the printer again.", file: nil)
+                return
+            }
+            // On this queue already, so nothing else can have started in between except from here.
+            scanLock.lock(); scanInProgress = true; scanLock.unlock()
+            runScan(preset, button: button, printerIP: printerIP, interactive: true)
+            scanLock.lock(); scanInProgress = false; scanLock.unlock()
+        }
+        return
+    }
     scanInProgress = true
     scanLock.unlock()
 
@@ -283,7 +308,7 @@ private func runScan(_ preset: Preset, button: String?, printerIP: String?, inte
         if Settings.autoSize(preset) {
             pages = pages.enumerated().map { i, page in
                 guard let crop = autoCropped(page, dpi: result.dpi, mode: preset == .photo ? .photo : .document) else {
-                    log("Page \(i + 1): kept the whole glass (no edges found, or it fills the glass).")
+                    log("Page \(i + 1): kept the whole glass (no clear edges found, or it fills the glass).")
                     return page
                 }
                 log("Page \(i + 1): detected \(crop.size).")
