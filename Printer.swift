@@ -231,26 +231,65 @@ func registerWithPrinter(host: String, name: String) -> String? {
 
 // MARK: - Scanning over TCP 54921
 
+/// Opens a TCP connection, giving up after `timeout` seconds. Left to itself, macOS waits over a
+/// minute for a printer that's switched off.
+func connectSocket(ip: String, port: UInt16, timeout: TimeInterval) -> Result<Int32, POSIXError> {
+    let s = socket(AF_INET, SOCK_STREAM, 0)
+    func fail(_ code: Int32) -> Result<Int32, POSIXError> {
+        if s >= 0 { close(s) }
+        return .failure(POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO))
+    }
+    guard s >= 0 else { return fail(errno) }
+    let flags = fcntl(s, F_GETFL)
+    guard flags >= 0, fcntl(s, F_SETFL, flags | O_NONBLOCK) == 0 else { return fail(errno) }
+    var addr = socketAddress(ip, port)
+    let started = withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+    }
+    if started != 0 {
+        guard errno == EINPROGRESS else { return fail(errno) }
+        var waiting = pollfd(fd: s, events: Int16(POLLOUT), revents: 0)
+        let ready = poll(&waiting, 1, Int32(timeout * 1000))
+        guard ready > 0 else { return fail(ready == 0 ? ETIMEDOUT : errno) }
+        var problem: Int32 = 0
+        var size = socklen_t(MemoryLayout<Int32>.size)
+        guard getsockopt(s, SOL_SOCKET, SO_ERROR, &problem, &size) == 0 else { return fail(errno) }
+        guard problem == 0 else { return fail(problem) }
+    }
+    // Back to normal for the rest of the scan, which waits for each reply.
+    guard fcntl(s, F_SETFL, flags) == 0 else { return fail(errno) }
+    return .success(s)
+}
+
 /// A TCP connection with a byte buffer and per-read timeouts.
 final class BrotherConnection {
     let fd: Int32
     var buffer: [UInt8] = []
     private let trace = PrinterTrace.scan
 
+    /// Tries up to five times, for 15 seconds at most: the printer can turn a connection away for a
+    /// moment while it finishes something else.
     init(ip: String, port: UInt16) throws {
-        var lastError = "unknown"
+        let deadline = Date().addingTimeInterval(15)
+        var lastError: Int32 = 0
         for attempt in 0..<5 {
-            let s = socket(AF_INET, SOCK_STREAM, 0)
-            var addr = socketAddress(ip, port)
-            let ok = withUnsafePointer(to: &addr) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+            if attempt > 0 { Thread.sleep(forTimeInterval: 0.2 * Double(attempt)) }
+            let left = deadline.timeIntervalSinceNow
+            guard left > 0 else { break }
+            switch connectSocket(ip: ip, port: port, timeout: min(3, left)) {
+            case .success(let s):
+                fd = s
+                trace.note("Connected to \(ip) port \(port)")
+                return
+            case .failure(let error):
+                lastError = error.code.rawValue
+                trace.note("Couldn't connect to \(ip) port \(port): \(String(cString: strerror(lastError)))")
             }
-            if ok == 0 { fd = s; trace.note("Connected to \(ip) port \(port)"); return }
-            lastError = String(cString: strerror(errno))
-            close(s)
-            Thread.sleep(forTimeInterval: 0.2 * Double(attempt + 1))
         }
-        throw ScanError(description: "Couldn't connect to the printer's scan port: \(lastError).")
+        if [ETIMEDOUT, EHOSTUNREACH, EHOSTDOWN, ENETUNREACH].contains(lastError) {
+            throw ScanError(description: "Can't reach the printer. Is it switched on?")
+        }
+        throw ScanError(description: "Couldn't connect to the printer's scan port: \(String(cString: strerror(lastError))).")
     }
     deinit { close(fd) }
 
