@@ -27,8 +27,8 @@ attached.
 ## Paper size
 
 Auto-detect scans the whole glass and crops to whatever is on it. Documents are rounded to the nearest
-standard paper size, and photos are cropped to their edges. If PushScan can't find any edges, it
-keeps the whole glass.
+standard paper size, and photos are cropped to their edges. If PushScan can't clearly see an edge, or
+cropping would cut off something printed, it leaves the scan uncropped.
 
 It won't get it right every time. If it keeps cropping something badly, choose a fixed size.
 
