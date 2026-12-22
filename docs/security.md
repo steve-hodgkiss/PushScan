@@ -1,10 +1,8 @@
 # Security
 
-PushScan listens for messages from the network all the time it's running, so it's careful about what
-it accepts.
+PushScan listens for messages from the local network while it's running, so it performs input validation on received messages.
 
-Brother's protocol isn't secure in itself. Nothing is encrypted and there are no passwords, so someone
-on your network with the right tools could see a scan as it's sent. PushScan can't change that.
+Brother's protocol isn't secure in itself as it's a plain text protocol, so someone on your network with the right tools could see a scan as it's sent.
 
 ## What it listens to
 
@@ -16,7 +14,7 @@ on UDP 161 and TCP 54921.
 - PushScan only ever scans from that printer, wherever the message came from.
 - A printer announcing that it has just started up is accepted from any address. All it does is make
   PushScan sign in to your chosen printer again, at most once every 30 seconds.
-- Once you've chosen a printer, PushScan won't switch to a different one without you.
+- Once you've chosen a printer, PushScan won't switch to a different one without you selecting it.
 
 ## What it accepts from the printer
 
