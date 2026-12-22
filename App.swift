@@ -34,12 +34,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             self?.showSettings()
         }
 
-        // While scanning, fill in the menu bar icon and show a progress bar under it.
-        AppState.shared.$scanning.combineLatest(AppState.shared.$progress)
+        // While scanning, fill in the menu bar icon and show a progress bar under it. When the printer
+        // can't be found, turn the box around the page red.
+        AppState.shared.$scanning.combineLatest(AppState.shared.$progress, AppState.shared.$printerLost)
             .receive(on: RunLoop.main)
-            .sink { [weak self] scanning, progress in
-                self?.statusItem.button?.image = menuBarIcon(progress: scanning ? progress : nil)
+            .sink { [weak self] scanning, progress, lost in
+                self?.statusItem.button?.image = menuBarIcon(progress: scanning ? progress : nil, printerLost: lost)
+                self?.statusItem.button?.toolTip = lost && !scanning ? "PushScan can't find the printer" : nil
             }.store(in: &watchers)
+
+        // Give it a minute first, so the icon doesn't turn red each time the Mac starts or wakes up.
+        AppState.shared.$printerReady.removeDuplicates()
+            .map { ready in
+                ready ? Just(false).eraseToAnyPublisher()
+                      : Just(true).delay(for: .seconds(printerLostDelay), scheduler: RunLoop.main).eraseToAnyPublisher()
+            }
+            .switchToLatest()
+            .receive(on: RunLoop.main)
+            .sink { AppState.shared.printerLost = $0 }.store(in: &watchers)
 
         // React to Settings changes: show or hide the icon, and register again if the printer or name changed.
         lastPrinterSettings = Settings.printerHost + "|" + Settings.displayName
@@ -213,12 +225,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
 /// The menu bar icon. While scanning it's filled in, with a thin progress bar underneath.
 /// A template image, so it follows the menu bar's light or dark appearance.
-func menuBarIcon(progress: Double?) -> NSImage {
+func menuBarIcon(progress: Double?, printerLost: Bool = false) -> NSImage {
     let name = progress == nil ? "doc.viewfinder" : "doc.viewfinder.fill"
     let config = NSImage.SymbolConfiguration(pointSize: progress == nil ? 15 : 13, weight: .regular)
     guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: "PushScan")?
         .withSymbolConfiguration(config) else { return NSImage() }
     guard let progress else {
+        if printerLost,
+           let red = symbol.withSymbolConfiguration(config.applying(.init(paletteColors: [.labelColor, .systemRed]))) {
+            red.isTemplate = false   // or the menu bar would draw it all in one colour
+            red.accessibilityDescription = "PushScan, printer not found"
+            return red
+        }
         symbol.isTemplate = true
         return symbol
     }

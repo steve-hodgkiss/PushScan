@@ -184,11 +184,15 @@ final class AppState: ObservableObject {
     static let shared = AppState()
     @Published var status = "Starting…"
     @Published var printerReady = false
+    /// The printer hasn't been found for a while (see `printerLostDelay`), so the menu bar icon shows it.
+    @Published var printerLost = false
     @Published var scanning = false
     /// 0–1 while scanning: receiving the page fills 90%, saving (and OCR) the rest.
     @Published var progress = 0.0
     @Published var lastScan: URL?
 }
+
+let printerLostDelay = 60
 
 func onMain(_ work: @escaping (AppState) -> Void) {
     DispatchQueue.main.async { work(AppState.shared) }

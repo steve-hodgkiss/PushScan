@@ -6,6 +6,11 @@ registration, button press and scan is in there, usually with a reason if someth
 If the printer itself was the problem, the log also shows the last few messages PushScan sent it and
 what came back. Please include those if you open an issue.
 
+## The menu bar icon has a red box
+
+PushScan hasn't been able to find the printer for a minute or more. It may just be switched off. The box
+goes back to normal once the printer is found again.
+
 ## My Mac isn't listed on the printer
 
 Open Settings, go to the Printer tab and click Reconnect. If that doesn't do it:
