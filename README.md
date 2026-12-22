@@ -6,6 +6,8 @@ Brother's own iPrint&Scan Push Scan Tool is Intel-only, so it needs Rosetta on a
 does the same job natively on Apple silicon, and you don't need any of Brother's software installed.
 Press Scan on the printer, pick your Mac, and the scan turns up in a folder.
 
+<img src="docs/screenshot.png" width="540" alt="PushScan's Settings window on the General tab, showing the scans folder and the file name made up of Name, Date and Time">
+
 Documents are saved as searchable PDFs. Pages scanned upside down are turned the right way up, and
 the file is named after what's in it if your Mac has Apple Intelligence. Photos are saved as JPEG or
 PNG. Either way the scan is cropped to whatever was on the glass, unless you'd rather set a size.
